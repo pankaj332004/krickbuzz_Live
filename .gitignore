@@ -75,3 +75,4 @@ desktop.ini
 *.swp
 *.swo
 *~
+atlas-credentials.env*

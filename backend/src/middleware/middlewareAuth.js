@@ -3,6 +3,7 @@ const jwt = require("jsonwebtoken");
 const Logger = require("../utils/utilLogger");
 const { sendError } = require("../utils/utilApiResponse");
 const { isTokenRevoked } = require("../services/serviceAuth");
+const { parseCookies } = require("../utils/utilCookies");
 
 function getJwtSecret() {
   const secret = process.env.JWT_SECRET;
@@ -12,19 +13,21 @@ function getJwtSecret() {
   return secret;
 }
 
-function extractBearerToken(req) {
+function extractAccessToken(req) {
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return null;
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    const token = authHeader.slice(7).trim();
+    if (token) return token;
   }
-  const token = authHeader.slice(7).trim();
-  return token || null;
+  // Browser fallback: read access token from HttpOnly cookie
+  const cookies = parseCookies(req);
+  return cookies.token || null;
 }
 
 function authenticateToken(req, res, next) {
-  const token = extractBearerToken(req);
+  const token = extractAccessToken(req);
   if (!token) {
-    return sendError(res, 401, "Missing or invalid authorization header");
+    return sendError(res, 401, "Missing or invalid authorization token");
   }
 
   try {
@@ -46,11 +49,22 @@ function authenticateToken(req, res, next) {
 
 function optionalAuth(req, res, next) {
   const authHeader = req.headers.authorization;
-  if (!authHeader) {
+  const cookieToken = parseCookies(req).token;
+
+  if (!authHeader && !cookieToken) {
     return next();
   }
 
-  const token = extractBearerToken(req);
+  let token = null;
+  if (authHeader) {
+    if (!authHeader.startsWith("Bearer ")) {
+      return sendError(res, 401, "Invalid authorization header format");
+    }
+    token = authHeader.slice(7).trim() || null;
+  } else {
+    token = cookieToken;
+  }
+
   if (!token) {
     return sendError(res, 401, "Invalid authorization header format");
   }

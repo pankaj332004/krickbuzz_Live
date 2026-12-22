@@ -4,6 +4,7 @@ const jwt = require("jsonwebtoken");
 const bcrypt = require("bcrypt");
 const User = require("../models/modelUser");
 const { AppError } = require("../utils/utilAppError");
+const Logger = require("../utils/utilLogger");
 
 const SALT_ROUNDS = 10;
 
@@ -189,11 +190,52 @@ async function refreshSession({ refreshToken }) {
   return await issueAuthTokens(user);
 }
 
-async function logout({ userId, token, exp }) {
-  revokeToken(token, exp);
-  if (userId) {
-    await User.updateOne({ _id: userId }, { $set: { refreshTokenHash: null } });
+async function logout({ userId, token, exp, refreshToken }) {
+  let resolvedUserId = userId || null;
+  let tokenExp = exp || null;
+
+  // Resolve & revoke access token if provided and valid
+  if (token) {
+    try {
+      const payload = jwt.verify(token, process.env.JWT_SECRET);
+      if (payload?.type !== "refresh") {
+        resolvedUserId = resolvedUserId || payload.userId;
+        tokenExp = tokenExp || payload.exp;
+        revokeToken(token, tokenExp);
+      }
+    } catch {
+      // Access token may be expired — fall through and still check refreshToken
+    }
   }
+
+  // Fallback: resolve userId from refreshToken so DB hash is cleared even if access token expired
+  if (!resolvedUserId && refreshToken && process.env.JWT_REFRESH_SECRET) {
+    try {
+      const payload = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
+      if (payload?.type === "refresh" && payload?.userId) {
+        resolvedUserId = payload.userId;
+      }
+    } catch {
+      // Invalid/expired refresh token — cookies will still be cleared
+    }
+  }
+
+  if (resolvedUserId) {
+    const result = await User.updateOne(
+      { _id: resolvedUserId },
+      { $set: { refreshTokenHash: null } }
+    );
+    if (result.matchedCount === 0) {
+      Logger.error(`Logout: no user found for userId=${resolvedUserId}`);
+    } else {
+      Logger.info(
+        `Logout: refreshTokenHash set to null for userId=${resolvedUserId} (modified=${result.modifiedCount})`
+      );
+    }
+  } else {
+    Logger.info("Logout: no valid access or refresh token provided; cleared cookies only");
+  }
+
   return { message: "Logged out successfully" };
 }
 

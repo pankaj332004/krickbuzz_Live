@@ -1,8 +1,9 @@
-// HTTP handlers for auth endpoints
+// HTTP handlers for auth endpoints (supports both HttpOnly cookies and Bearer JSON tokens)
 const authService = require("../services/serviceAuth");
 const { asyncHandler } = require("../middleware/middlewareErrorHandler");
 const { AppError } = require("../utils/utilAppError");
 const { sendSuccess } = require("../utils/utilApiResponse");
+const { parseCookies, setAuthCookies, clearAuthCookies } = require("../utils/utilCookies");
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -22,6 +23,7 @@ const signup = asyncHandler(async (req, res) => {
   }
 
   const result = await authService.signup({ email, password, name });
+  setAuthCookies(res, result);
   return sendSuccess(res, 201, result);
 });
 
@@ -34,33 +36,45 @@ const login = asyncHandler(async (req, res) => {
   }
 
   const result = await authService.login({ email, password });
+  setAuthCookies(res, result);
   return sendSuccess(res, 200, result);
 });
 
 const refresh = asyncHandler(async (req, res) => {
-  const refreshToken =
+  const bodyToken =
     typeof req.body?.refreshToken === "string" ? req.body.refreshToken.trim() : "";
+  const cookieToken = parseCookies(req).refreshToken || "";
+  const refreshToken = bodyToken || cookieToken;
 
   if (!refreshToken) {
     throw AppError.badRequest("'refreshToken' is required");
   }
 
   const result = await authService.refreshSession({ refreshToken });
+  setAuthCookies(res, result);
   return sendSuccess(res, 200, result);
 });
 
 const logout = asyncHandler(async (req, res) => {
+  const cookies = parseCookies(req);
+  const authHeader = req.headers.authorization;
+  const bearerToken =
+    authHeader && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+
+  const accessToken = bearerToken || cookies.token || "";
+  const refreshToken =
+    (typeof req.body?.refreshToken === "string" ? req.body.refreshToken.trim() : "") ||
+    cookies.refreshToken ||
+    "";
+
   const result = await authService.logout({
-    userId: req.user?.userId,
-    token: req.token,
-    exp: req.user?.exp,
+    userId: req.user?.userId || null,
+    token: accessToken,
+    exp: req.user?.exp || null,
+    refreshToken,
   });
 
-  if (typeof res.clearCookie === "function") {
-    res.clearCookie("token");
-    res.clearCookie("refreshToken");
-  }
-
+  clearAuthCookies(res);
   return sendSuccess(res, 200, result);
 });
 

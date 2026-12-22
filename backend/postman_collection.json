@@ -1,0 +1,404 @@
+{
+  "info": {
+    "name": "Krikbuzz Live API (v1)",
+    "description": "Importable Postman Collection (v2.1) for testing all Krikbuzz Live REST endpoints (/api/v1, also aliased at /api). After importing, update `adminPassword` in the collection Variables tab before running Admin Login.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000/api/v1", "type": "string" },
+    { "key": "matchId", "value": "demo", "type": "string" },
+    { "key": "fanEmail", "value": "rahul@example.com", "type": "string" },
+    { "key": "fanPassword", "value": "Password123", "type": "string" },
+    { "key": "adminEmail", "value": "admin@krikbuzz.live", "type": "string" },
+    { "key": "adminPassword", "value": "replace-with-ADMIN_PASSWORD-from-env", "type": "string" },
+    { "key": "token", "value": "", "type": "string" },
+    { "key": "refreshToken", "value": "", "type": "string" },
+    { "key": "adminToken", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health Check (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Signup Fan (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.token) pm.collectionVariables.set('token', json.token);",
+                  "if (json.refreshToken) pm.collectionVariables.set('refreshToken', json.refreshToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{fanEmail}}\",\n  \"password\": \"{{fanPassword}}\",\n  \"name\": \"Rahul Sharma\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/signup",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "signup"]
+            }
+          }
+        },
+        {
+          "name": "Login Fan (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.token) pm.collectionVariables.set('token', json.token);",
+                  "if (json.refreshToken) pm.collectionVariables.set('refreshToken', json.refreshToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{fanEmail}}\",\n  \"password\": \"{{fanPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Get Current User (200)",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "me"]
+            }
+          }
+        },
+        {
+          "name": "Refresh Token Rotation (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.token) pm.collectionVariables.set('token', json.token);",
+                  "if (json.refreshToken) pm.collectionVariables.set('refreshToken', json.refreshToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/refresh",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "refresh"]
+            }
+          }
+        },
+        {
+          "name": "Login Admin (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.token) pm.collectionVariables.set('adminToken', json.token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Logout Fan (200)",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/logout",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "logout"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Matches & Live Feed",
+      "item": [
+        {
+          "name": "List Matches (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches",
+              "host": ["{{baseUrl}}"],
+              "path": ["matches"]
+            }
+          }
+        },
+        {
+          "name": "Get Match Details (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["matches", "{{matchId}}"]
+            }
+          }
+        },
+        {
+          "name": "Get Balls Since Seq (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/balls?since=0&limit=200",
+              "host": ["{{baseUrl}}"],
+              "path": ["matches", "{{matchId}}", "balls"],
+              "query": [
+                { "key": "since", "value": "0" },
+                { "key": "limit", "value": "200" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Simulate as Fan (expect 403)",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+            },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"count\": 1\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/simulate",
+              "host": ["{{baseUrl}}"],
+              "path": ["matches", "{{matchId}}", "simulate"]
+            }
+          }
+        },
+        {
+          "name": "Simulate as Admin (200)",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"count\": 2\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/simulate",
+              "host": ["{{baseUrl}}"],
+              "path": ["matches", "{{matchId}}", "simulate"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Predictions & Leaderboard",
+      "item": [
+        {
+          "name": "Submit Prediction (201 / 409)",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+            },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"innings\": 2,\n  \"over\": 5,\n  \"bucket\": \"6-10\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/predictions",
+              "host": ["{{baseUrl}}"],
+              "path": ["matches", "{{matchId}}", "predictions"]
+            }
+          }
+        },
+        {
+          "name": "Get My Predictions (200)",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/predictions/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["matches", "{{matchId}}", "predictions", "me"]
+            }
+          }
+        },
+        {
+          "name": "Get Leaderboard (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/leaderboard",
+              "host": ["{{baseUrl}}"],
+              "path": ["matches", "{{matchId}}", "leaderboard"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Fan Chat",
+      "item": [
+        {
+          "name": "Get Chat History (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/chat?limit=50",
+              "host": ["{{baseUrl}}"],
+              "path": ["matches", "{{matchId}}", "chat"],
+              "query": [{ "key": "limit", "value": "50" }]
+            }
+          }
+        },
+        {
+          "name": "Post Clean Chat (201; 6th in 10s -> 429)",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+            },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"text\": \"What a cracking cover drive!\"\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/chat",
+              "host": ["{{baseUrl}}"],
+              "path": ["matches", "{{matchId}}", "chat"]
+            }
+          }
+        },
+        {
+          "name": "Post Abusive Chat (expect 422)",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+            },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"text\": \"You are an idiot\"\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/chat",
+              "host": ["{{baseUrl}}"],
+              "path": ["matches", "{{matchId}}", "chat"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ask the Match (AI)",
+      "item": [
+        {
+          "name": "Ask Grounded Stat (200)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"question\": \"Who is the top scorer?\"\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/ask",
+              "host": ["{{baseUrl}}"],
+              "path": ["matches", "{{matchId}}", "ask"]
+            }
+          }
+        },
+        {
+          "name": "Ask Unsupported Question (200, refused=true)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"question\": \"What is the weather forecast tomorrow?\"\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/ask",
+              "host": ["{{baseUrl}}"],
+              "path": ["matches", "{{matchId}}", "ask"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
