@@ -108,12 +108,25 @@ async function getBallsSince(matchId, since = 0, limit = 200) {
   const matchExists = await Match.exists({ _id: matchId });
   if (!matchExists) return null;
 
-  const balls = await Ball.find({ matchId, seq: { $gt: since } })
+  // Fetch limit + 1 to detect whether more balls exist without an extra count query
+  const rows = await Ball.find({ matchId, seq: { $gt: since } })
     .sort({ seq: 1 })
-    .limit(limit)
+    .limit(limit + 1)
     .lean();
 
-  return balls.map(formatBall);
+  const hasMore = rows.length > limit;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const balls = pageRows.map(formatBall);
+  const nextCursor = balls.length > 0 ? balls[balls.length - 1].seq : since;
+
+  return {
+    balls,
+    pagination: {
+      limit,
+      hasMore,
+      nextCursor,
+    },
+  };
 }
 
 async function simulateMatchBalls(matchId, count = 1, customEvent = null) {

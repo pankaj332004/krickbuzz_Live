@@ -95,7 +95,7 @@ async function getUserPredictions(matchId, userId) {
   return predictions.map(serializePrediction);
 }
 
-async function getLeaderboard(matchId, limit = 50, { verifyMatch = false } = {}) {
+async function getLeaderboardPage(matchId, { page = 1, limit = 50, verifyMatch = false } = {}) {
   if (verifyMatch) {
     const matchExists = await Match.exists({ _id: matchId });
     if (!matchExists) {
@@ -103,7 +103,10 @@ async function getLeaderboard(matchId, limit = 50, { verifyMatch = false } = {})
     }
   }
 
-  const rows = await Prediction.aggregate([
+  const skip = (page - 1) * limit;
+
+  // Single $facet aggregation returns both total count and paginated rank slice
+  const [facet] = await Prediction.aggregate([
     { $match: { matchId, status: "scored" } },
     {
       $group: {
@@ -114,21 +117,33 @@ async function getLeaderboard(matchId, limit = 50, { verifyMatch = false } = {})
         totalPredictions: { $sum: 1 },
       },
     },
-    { $sort: { points: -1, exactHits: -1, totalPredictions: 1 } },
-    { $limit: limit },
+    { $sort: { points: -1, exactHits: -1, totalPredictions: 1, _id: 1 } },
     {
-      $lookup: {
-        from: "users",
-        localField: "_id",
-        foreignField: "_id",
-        as: "user",
+      $facet: {
+        metadata: [{ $count: "total" }],
+        items: [
+          { $skip: skip },
+          { $limit: limit },
+          {
+            $lookup: {
+              from: "users",
+              localField: "_id",
+              foreignField: "_id",
+              as: "user",
+            },
+          },
+          { $unwind: { path: "$user", preserveNullAndEmptyArrays: true } },
+        ],
       },
     },
-    { $unwind: { path: "$user", preserveNullAndEmptyArrays: true } },
   ]);
 
-  return rows.map((row, idx) => ({
-    rank: idx + 1,
+  const total = facet?.metadata?.[0]?.total || 0;
+  const rows = facet?.items || [];
+  const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
+
+  const leaderboard = rows.map((row, idx) => ({
+    rank: skip + idx + 1,
     userId: row._id.toString(),
     name: row.user?.name || "Fan",
     points: row.points,
@@ -136,6 +151,28 @@ async function getLeaderboard(matchId, limit = 50, { verifyMatch = false } = {})
     adjacentHits: row.adjacentHits,
     totalPredictions: row.totalPredictions,
   }));
+
+  return {
+    leaderboard,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasMore: page < totalPages,
+      hasPrev: page > 1,
+    },
+  };
+}
+
+// Flat-array convenience helper (used by WS broadcast in serviceMatchEngine)
+async function getLeaderboard(matchId, limit = 50, options = {}) {
+  const { leaderboard } = await getLeaderboardPage(matchId, {
+    page: 1,
+    limit,
+    verifyMatch: Boolean(options.verifyMatch),
+  });
+  return leaderboard;
 }
 
 module.exports = {
@@ -145,4 +182,5 @@ module.exports = {
   createPrediction,
   getUserPredictions,
   getLeaderboard,
+  getLeaderboardPage,
 };

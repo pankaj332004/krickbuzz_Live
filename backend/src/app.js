@@ -1,19 +1,24 @@
-// Express app setup: CORS, JSON parser, versioned API routes (/api/v1 + /api alias), 404, and errorHandler
+// Express app setup: security headers, CORS, CSRF guard, versioned API routes (/api/v1 + /api), errorHandler
 const express = require("express");
 const cors = require("cors");
 
 const v1Routes = require("./routes/routeV1");
+const { securityHeaders, verifyCsrfForCookies } = require("./middleware/middlewareSecurity");
 const { notFoundHandler, errorHandler } = require("./middleware/middlewareErrorHandler");
 
 const app = express();
 
+app.use(securityHeaders);
 app.use(
   cors({
     origin: process.env.CORS_ORIGIN || true,
     credentials: true,
+    allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token"],
+    exposedHeaders: ["X-API-Version"],
   })
 );
 app.use(express.json({ limit: "1mb" }));
+app.use("/api", verifyCsrfForCookies);
 
 // Canonical versioned API
 app.use("/api/v1", v1Routes);

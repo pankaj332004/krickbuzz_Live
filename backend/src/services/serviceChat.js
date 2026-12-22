@@ -17,18 +17,36 @@ function serializeMessage(msg) {
   };
 }
 
-async function getMatchChat(matchId, limit = 50) {
+async function getMatchChat(matchId, { before = null, limit = 50 } = {}) {
   const matchExists = await Match.exists({ _id: matchId });
   if (!matchExists) {
     throw AppError.notFound("Match not found");
   }
 
-  const messages = await ChatMessage.find({ matchId, moderationStatus: "approved" })
-    .sort({ createdAt: -1 })
-    .limit(limit)
+  const filter = { matchId, moderationStatus: "approved" };
+  if (before) {
+    filter._id = { $lt: before };
+  }
+
+  // Fetch limit + 1 newest-first so live incoming messages never shift pages
+  const rows = await ChatMessage.find(filter)
+    .sort({ _id: -1 })
+    .limit(limit + 1)
     .lean();
 
-  return messages.reverse().map(serializeMessage);
+  const hasMore = rows.length > limit;
+  const slice = hasMore ? rows.slice(0, limit) : rows;
+  const messages = slice.reverse().map(serializeMessage);
+  const nextCursor = hasMore && messages.length > 0 ? messages[0].id : null;
+
+  return {
+    messages,
+    pagination: {
+      limit,
+      hasMore,
+      nextCursor,
+    },
+  };
 }
 
 async function postChatMessage({ matchId, userId, userName, text }) {

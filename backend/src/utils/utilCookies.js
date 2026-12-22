@@ -1,4 +1,6 @@
-// Cookie parsing and HttpOnly auth cookie helpers (zero extra dependencies)
+// Cookie parsing, HttpOnly auth cookies, and CSRF double-submit token cookie helpers
+const crypto = require("crypto");
+
 const ACCESS_COOKIE_MAX_AGE_MS = 15 * 60 * 1000; // 15 minutes
 const REFRESH_COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
@@ -32,26 +34,53 @@ function getBaseCookieOptions() {
   };
 }
 
+function getCsrfCookieOptions() {
+  const isProd = process.env.NODE_ENV === "production";
+  return {
+    httpOnly: false, // Must be readable by frontend JS to echo in X-CSRF-Token header
+    secure: isProd,
+    sameSite: isProd ? "none" : "lax",
+    path: "/",
+  };
+}
+
+function generateCsrfToken() {
+  return crypto.randomBytes(24).toString("hex");
+}
+
 function setAuthCookies(res, { token, refreshToken }) {
   const base = getBaseCookieOptions();
+  const csrfToken = generateCsrfToken();
+
   if (token) {
     res.cookie("token", token, { ...base, maxAge: ACCESS_COOKIE_MAX_AGE_MS });
   }
   if (refreshToken) {
     res.cookie("refreshToken", refreshToken, { ...base, maxAge: REFRESH_COOKIE_MAX_AGE_MS });
   }
+  // Double-submit CSRF cookie paired with X-CSRF-Token request header
+  res.cookie("csrfToken", csrfToken, {
+    ...getCsrfCookieOptions(),
+    maxAge: REFRESH_COOKIE_MAX_AGE_MS,
+  });
+
+  return csrfToken;
 }
 
 function clearAuthCookies(res) {
   const base = getBaseCookieOptions();
+  const csrfBase = getCsrfCookieOptions();
   // Must pass matching path/sameSite/secure options so browsers delete the cookies
   res.clearCookie("token", base);
   res.clearCookie("refreshToken", base);
+  res.clearCookie("csrfToken", csrfBase);
 }
 
 module.exports = {
   parseCookies,
   getBaseCookieOptions,
+  getCsrfCookieOptions,
+  generateCsrfToken,
   setAuthCookies,
   clearAuthCookies,
 };

@@ -40,6 +40,7 @@ function errorHandler(err, req, res, _next) {
   if (err.statusCode && err.statusCode < 500) {
     const extra = {};
     if (err.reason) extra.reason = err.reason;
+    if (err.details) extra.details = err.details;
     return sendError(res, err.statusCode, err.message, extra);
   }
 
