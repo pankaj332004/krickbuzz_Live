@@ -1,0 +1,550 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Krikbuzz Live API",
+    "version": "1.0.0",
+    "description": "OpenAPI 3.0 specification for testing all Krikbuzz Live REST routes (`/api/v1` and `/api` alias). WebSocket endpoint is available at `ws://localhost:4000/ws?matchId=demo&since=0`."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:4000/api/v1",
+      "description": "Local API v1 (canonical)"
+    },
+    {
+      "url": "http://localhost:4000/api",
+      "description": "Local unversioned contract alias"
+    }
+  ],
+  "tags": [
+    { "name": "Health", "description": "Service & database readiness" },
+    { "name": "Auth", "description": "Signup, login, refresh rotation, logout, profile" },
+    { "name": "Matches", "description": "Live matches, ball replay, admin simulation" },
+    { "name": "Predictions", "description": "Over run-bucket predictions & leaderboard" },
+    { "name": "Chat", "description": "Realtime rate-limited & AI-moderated fan chat" },
+    { "name": "Ask AI", "description": "Grounded Ask-the-Match Q&A" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "success": { "type": "boolean", "example": false },
+          "error": { "type": "string", "example": "Validation error message" },
+          "reason": { "type": "string", "example": "abusive_or_profane_language" },
+          "retryAfterSec": { "type": "integer", "example": 10 },
+          "details": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "field": { "type": "string" },
+                "message": { "type": "string" }
+              }
+            }
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "example": "6765a1b2c3d4e5f600112233" },
+          "email": { "type": "string", "example": "rahul@example.com" },
+          "name": { "type": "string", "example": "Rahul Sharma" },
+          "role": { "type": "string", "enum": ["fan", "admin"], "example": "fan" }
+        }
+      },
+      "AuthResponse": {
+        "type": "object",
+        "properties": {
+          "success": { "type": "boolean", "example": true },
+          "token": { "type": "string" },
+          "refreshToken": { "type": "string" },
+          "user": { "$ref": "#/components/schemas/User" }
+        }
+      },
+      "Scoreboard": {
+        "type": "object",
+        "properties": {
+          "runs": { "type": "integer", "example": 48 },
+          "wickets": { "type": "integer", "example": 1 },
+          "overs": { "type": "string", "example": "3.4" },
+          "legalBalls": { "type": "integer", "example": 22 },
+          "runRate": { "type": "number", "example": 13.09 }
+        }
+      },
+      "Ball": {
+        "type": "object",
+        "properties": {
+          "type": { "type": "string", "example": "ball" },
+          "seq": { "type": "integer", "example": 23 },
+          "matchId": { "type": "string", "example": "demo" },
+          "loopCount": { "type": "integer", "example": 1 },
+          "innings": { "type": "integer", "example": 1 },
+          "over": { "type": "integer", "example": 4 },
+          "ballInOver": { "type": "integer", "example": 5 },
+          "isLegal": { "type": "boolean", "example": true },
+          "batter": { "type": "string", "example": "V. Kohli" },
+          "nonStriker": { "type": "string", "example": "R. Sharma" },
+          "bowler": { "type": "string", "example": "M. Starc" },
+          "runs": {
+            "type": "object",
+            "properties": {
+              "batter": { "type": "integer", "example": 4 },
+              "extras": { "type": "integer", "example": 0 },
+              "total": { "type": "integer", "example": 4 },
+              "extraType": { "type": "string", "nullable": true, "example": null }
+            }
+          },
+          "isWicket": { "type": "boolean", "example": false },
+          "wicketType": { "type": "string", "nullable": true, "example": null },
+          "dismissedBatter": { "type": "string", "nullable": true, "example": null },
+          "commentary": { "type": "string", "nullable": true, "example": "Crisp drive through cover for four!" },
+          "scoreboard": { "$ref": "#/components/schemas/Scoreboard" },
+          "createdAt": { "type": "string", "format": "date-time" }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": ["Health"],
+        "summary": "Check API & MongoDB health",
+        "responses": {
+          "200": {
+            "description": "Server and MongoDB are healthy",
+            "content": {
+              "application/json": {
+                "example": { "success": true, "status": "ok" }
+              }
+            }
+          },
+          "503": {
+            "description": "Database disconnected",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/auth/signup": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Register a new fan account",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "password", "name"],
+                "properties": {
+                  "email": { "type": "string", "format": "email", "example": "rahul@example.com" },
+                  "password": { "type": "string", "minLength": 6, "maxLength": 72, "example": "Password123" },
+                  "name": { "type": "string", "minLength": 1, "maxLength": 80, "example": "Rahul Sharma" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Account created (role is always 'fan')", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuthResponse" } } } },
+          "400": { "description": "Joi validation error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "409": { "description": "Email already registered", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "429": { "description": "Rate limit exceeded (10 / 15m per IP)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Log in with email and password",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "password"],
+                "properties": {
+                  "email": { "type": "string", "format": "email", "example": "rahul@example.com" },
+                  "password": { "type": "string", "example": "Password123" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Logged in (sets HttpOnly + CSRF cookies and returns tokens)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuthResponse" } } } },
+          "400": { "description": "Validation error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "401": { "description": "Invalid credentials", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "429": { "description": "Brute-force rate limit exceeded (10 / 15m per ip:email)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/auth/refresh": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Rotate access & refresh tokens",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "refreshToken": { "type": "string", "description": "Optional if sent via HttpOnly refreshToken cookie" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "New rotated tokens issued", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuthResponse" } } } },
+          "400": { "description": "Missing refresh token", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "401": { "description": "Invalid, expired, revoked, or reused refresh token", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Log out, revoke access token, clear refreshTokenHash & cookies",
+        "security": [{ "bearerAuth": [] }, {}],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "refreshToken": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Logged out successfully",
+            "content": {
+              "application/json": {
+                "example": { "success": true, "message": "Logged out successfully" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "tags": ["Auth"],
+        "summary": "Get current authenticated user profile",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Current user profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean" },
+                    "user": { "$ref": "#/components/schemas/User" }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Missing, invalid, or revoked token", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/matches": {
+      "get": {
+        "tags": ["Matches"],
+        "summary": "List all matches with live scoreboards",
+        "responses": {
+          "200": {
+            "description": "Matches list",
+            "content": {
+              "application/json": {
+                "example": {
+                  "success": true,
+                  "matches": [
+                    {
+                      "id": "demo",
+                      "title": "India vs Australia — Live Demo",
+                      "teamA": "IND",
+                      "teamB": "AUS",
+                      "status": "live",
+                      "currentInnings": 1,
+                      "currentOver": 2,
+                      "oversLimit": 5,
+                      "nextPredictableOver": 3,
+                      "lastSeq": 8,
+                      "scoreboard": { "runs": 14, "wickets": 0, "overs": "1.2", "legalBalls": 8, "runRate": 10.5 }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/matches/{id}": {
+      "get": {
+        "tags": ["Matches"],
+        "summary": "Get match details, scoreboard, recent balls, and innings summaries",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "example": "demo" } }
+        ],
+        "responses": {
+          "200": { "description": "Match hydration payload" },
+          "404": { "description": "Match not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/matches/{id}/balls": {
+      "get": {
+        "tags": ["Matches"],
+        "summary": "Cursor-paginated ball replay after sequence number",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "example": "demo" } },
+          { "name": "since", "in": "query", "schema": { "type": "integer", "minimum": 0, "default": 0 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 500, "default": 200 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ordered balls with seq > since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean" },
+                    "balls": { "type": "array", "items": { "$ref": "#/components/schemas/Ball" } },
+                    "pagination": {
+                      "type": "object",
+                      "properties": {
+                        "limit": { "type": "integer" },
+                        "hasMore": { "type": "boolean" },
+                        "nextCursor": { "type": "integer" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid query parameter", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "404": { "description": "Match not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/matches/{id}/simulate": {
+      "post": {
+        "tags": ["Matches"],
+        "summary": "Simulate 1-24 deliveries or a custom ball event (Admin only)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "example": "demo" } }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "count": { "type": "integer", "minimum": 1, "maximum": 24, "default": 1 },
+                  "event": {
+                    "type": "object",
+                    "description": "Optional custom event (only when count = 1)",
+                    "properties": {
+                      "batterRuns": { "type": "integer", "minimum": 0, "maximum": 6 },
+                      "extras": { "type": "integer", "minimum": 0, "maximum": 6 },
+                      "extraType": { "type": "string", "enum": ["wide", "noball", "bye", "legbye"] },
+                      "isLegal": { "type": "boolean" },
+                      "isWicket": { "type": "boolean" },
+                      "wicketType": { "type": "string", "enum": ["bowled", "caught", "lbw", "runout", "stumped"] }
+                    }
+                  }
+                }
+              },
+              "example": { "count": 2 }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Simulated balls and updated scoreboard" },
+          "400": { "description": "Invalid simulate payload", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "401": { "description": "Unauthorized", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "403": { "description": "Forbidden (admin role required)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "404": { "description": "Match not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/matches/{id}/predictions": {
+      "post": {
+        "tags": ["Predictions"],
+        "summary": "Submit a next-over run bucket prediction",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "example": "demo" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["innings", "over", "bucket"],
+                "properties": {
+                  "innings": { "type": "integer", "enum": [1, 2], "example": 2 },
+                  "over": { "type": "integer", "minimum": 1, "example": 4 },
+                  "bucket": { "type": "string", "enum": ["0-5", "6-10", "11+"], "example": "6-10" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Prediction saved (status: pending)" },
+          "400": { "description": "Invalid bucket/over/innings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "401": { "description": "Unauthorized", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "404": { "description": "Match not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "409": { "description": "Duplicate prediction or over already started/locked", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/matches/{id}/predictions/me": {
+      "get": {
+        "tags": ["Predictions"],
+        "summary": "Get current user's predictions for this match cycle",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "example": "demo" } }
+        ],
+        "responses": {
+          "200": { "description": "User's predictions and points" },
+          "401": { "description": "Unauthorized", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "404": { "description": "Match not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/matches/{id}/leaderboard": {
+      "get": {
+        "tags": ["Predictions"],
+        "summary": "Get page-paginated live prediction leaderboard",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "example": "demo" } },
+          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1, "default": 1 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 } }
+        ],
+        "responses": {
+          "200": { "description": "Ranked leaderboard and page pagination metadata" },
+          "400": { "description": "Invalid pagination parameter", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "404": { "description": "Match not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/matches/{id}/chat": {
+      "get": {
+        "tags": ["Chat"],
+        "summary": "Get backward cursor-paginated approved fan chat history",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "example": "demo" } },
+          { "name": "before", "in": "query", "schema": { "type": "string", "pattern": "^[0-9a-fA-F]{24}$", "description": "Message ID cursor for loading older messages" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 } }
+        ],
+        "responses": {
+          "200": { "description": "Approved messages and cursor pagination metadata" },
+          "400": { "description": "Invalid cursor or limit", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "404": { "description": "Match not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } }
+        }
+      },
+      "post": {
+        "tags": ["Chat"],
+        "summary": "Post a fan chat message (rate-limited 5/10s + AI moderated)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "example": "demo" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["text"],
+                "properties": {
+                  "text": { "type": "string", "minLength": 1, "maxLength": 500, "example": "What a cracking six!" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Message approved, persisted, and broadcast over WebSocket" },
+          "400": { "description": "Validation error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "401": { "description": "Unauthorized", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "404": { "description": "Match not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "422": { "description": "Blocked by AI moderation", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "429": { "description": "Rate limit exceeded (5 messages / 10 seconds)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/matches/{id}/ask": {
+      "post": {
+        "tags": ["Ask AI"],
+        "summary": "Ask a grounded question about the match (refuses unanswerable questions)",
+        "security": [{ "bearerAuth": [] }, {}],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "example": "demo" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["question"],
+                "properties": {
+                  "question": { "type": "string", "minLength": 1, "maxLength": 300, "example": "Who is the top scorer?" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Grounded answer or explicit refusal",
+            "content": {
+              "application/json": {
+                "example": {
+                  "success": true,
+                  "answer": "V. Kohli is the top scorer with 24 runs off 12 balls (3 fours, 1 six).",
+                  "grounded": true,
+                  "refused": false,
+                  "intent": "top_scorer"
+                }
+              }
+            }
+          },
+          "400": { "description": "Validation error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "401": { "description": "Invalid token (if Authorization header provided)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "404": { "description": "Match not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    }
+  }
+}

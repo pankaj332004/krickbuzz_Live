@@ -3,6 +3,7 @@ const express = require("express");
 const cors = require("cors");
 
 const v1Routes = require("./routes/routeV1");
+const docsRoutes = require("./routes/routeDocs");
 const { securityHeaders, verifyCsrfForCookies } = require("./middleware/middlewareSecurity");
 const { notFoundHandler, errorHandler } = require("./middleware/middlewareErrorHandler");
 
@@ -19,6 +20,9 @@ app.use(
 );
 app.use(express.json({ limit: "1mb" }));
 app.use("/api", verifyCsrfForCookies);
+
+// Interactive Swagger UI (/api/docs) and OpenAPI JSON (/api/docs.json)
+app.use("/api", docsRoutes);
 
 // Canonical versioned API
 app.use("/api/v1", v1Routes);

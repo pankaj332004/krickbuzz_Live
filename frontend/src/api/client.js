@@ -24,6 +24,17 @@ function readCookie(name) {
   return "";
 }
 
+function buildQuery(params = {}) {
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== "") {
+      qs.set(key, String(value));
+    }
+  }
+  const encoded = qs.toString();
+  return encoded ? `?${encoded}` : "";
+}
+
 async function refreshSessionOnce() {
   if (!refreshPromise) {
     refreshPromise = fetch(`${API_PREFIX}/auth/refresh`, {
@@ -62,7 +73,7 @@ export async function apiRequest(path, { method = "GET", body, retryOn401 = true
 
   const res = await fetch(`${API_PREFIX}${path}`, {
     method: upperMethod,
-    credentials: "include", // Automatically attaches HttpOnly token & refreshToken cookies
+    credentials: "include",
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
@@ -84,6 +95,8 @@ export async function apiRequest(path, { method = "GET", body, retryOn401 = true
     const err = new Error(data.error || `Request failed (${res.status})`);
     err.status = res.status;
     err.reason = data.reason;
+    err.details = data.details;
+    err.retryAfterSec = data.retryAfterSec;
     throw err;
   }
 
@@ -96,4 +109,33 @@ export const authApi = {
   login: (payload) => apiRequest("/auth/login", { method: "POST", body: payload, retryOn401: false }),
   refresh: () => apiRequest("/auth/refresh", { method: "POST", body: {}, retryOn401: false }),
   logout: () => apiRequest("/auth/logout", { method: "POST", body: {}, retryOn401: false }),
+};
+
+export const matchApi = {
+  list: () => apiRequest("/matches"),
+  getDetails: (matchId) => apiRequest(`/matches/${encodeURIComponent(matchId)}`),
+  getBalls: (matchId, { since = 0, limit = 200 } = {}) =>
+    apiRequest(`/matches/${encodeURIComponent(matchId)}/balls${buildQuery({ since, limit })}`),
+  simulate: (matchId, payload = { count: 1 }) =>
+    apiRequest(`/matches/${encodeURIComponent(matchId)}/simulate`, { method: "POST", body: payload }),
+};
+
+export const predictionApi = {
+  submit: (matchId, payload) =>
+    apiRequest(`/matches/${encodeURIComponent(matchId)}/predictions`, { method: "POST", body: payload }),
+  getMine: (matchId) => apiRequest(`/matches/${encodeURIComponent(matchId)}/predictions/me`),
+  getLeaderboard: (matchId, { page = 1, limit = 20 } = {}) =>
+    apiRequest(`/matches/${encodeURIComponent(matchId)}/leaderboard${buildQuery({ page, limit })}`),
+};
+
+export const chatApi = {
+  getMessages: (matchId, { before, limit = 50 } = {}) =>
+    apiRequest(`/matches/${encodeURIComponent(matchId)}/chat${buildQuery({ before, limit })}`),
+  sendMessage: (matchId, text) =>
+    apiRequest(`/matches/${encodeURIComponent(matchId)}/chat`, { method: "POST", body: { text } }),
+};
+
+export const askApi = {
+  ask: (matchId, question) =>
+    apiRequest(`/matches/${encodeURIComponent(matchId)}/ask`, { method: "POST", body: { question } }),
 };

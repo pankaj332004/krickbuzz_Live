@@ -41,6 +41,7 @@ function errorHandler(err, req, res, _next) {
     const extra = {};
     if (err.reason) extra.reason = err.reason;
     if (err.details) extra.details = err.details;
+    if (err.retryAfterSec) extra.retryAfterSec = err.retryAfterSec;
     return sendError(res, err.statusCode, err.message, extra);
   }
 

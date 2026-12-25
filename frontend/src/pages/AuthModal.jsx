@@ -1,5 +1,5 @@
 // Accessible signup and login modal wired to useAuth() state management
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "../context/contextAuth";
 
 export default function AuthModal({ isOpen, onClose, initialMode = "login" }) {
@@ -9,6 +9,15 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login" }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") onClose?.();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
