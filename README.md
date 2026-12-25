@@ -1,16 +1,336 @@
-# Krikbuzz Live (MERN - JavaScript)
+# Krikbuzz Live
 
-Real-time cricket match centre with AI commentary, grounded Q&A, predictions, live leaderboard, fan chat moderation, and WebSocket replay.
+A real-time, mobile-first cricket match centre with AI commentary, grounded Q&A, over predictions, a live leaderboard, moderated fan chat, and gap-free WebSocket replay — built on the **MERN stack (pure JavaScript)**.
 
-## Tech Stack
-- **MongoDB** (Mongoose) — persistent storage, unique indexes, atomic `seq` counter, aggregations
-- **Express.js** — REST API, auth/role middleware, rate limiting
-- **React** (Vite, JavaScript/JSX) — mobile-first live match centre UI
-- **Node.js** (JavaScript ESM) + **ws** — HTTP server & native WebSocket hub (`/ws?matchId=<id>&since=<seq>`)
-- **Redis** — pub/sub fan-out across instances (G1), sliding-window chat rate limit, recent ball cache
+---
 
-## Project Structure
-- `backend/` — Express + Mongoose + WebSocket server (`.js`), ball simulator, AI services, tests
-- `frontend/` — React (Vite, `.jsx`) mobile-first client
-- `nginx/` — Reverse proxy config for 2-instance HTTP + WebSocket scaling (G1)
-- `docker-compose.yml` — Local multi-service setup (MongoDB replica set, Redis, API cluster, Nginx)
+## 1. Problem Statement
+
+When a live cricket match is on, millions of fans open the same screen at the same second. A match centre must stay fast, accurate, and interactive under unpredictable mobile networks:
+
+- **Sub-second live delivery:** Every ball must reach every connected fan within **1 second**.
+- **Seamless reconnect replay:** A fan who loses network must reconnect and receive **every missed ball in order, with zero gaps and zero duplicates**, before receiving live deliveries.
+- **Always-live simulation:** An internal ball simulator drives an always-live match with ID `demo` at **>= 1 ball every 3 seconds**, looping forever.
+- **Correct cricket scoring:** Scoreboard must track runs, wickets, overs (**legal balls only**), and run rate accurately to the ball.
+- **Predictions & leaderboard:** Before each over, fans predict the run bucket (`0-5`, `6-10`, or `11+`). Picks lock when the over begins, allow one prediction per fan per over, and score after the over (`10` exact, `3` adjacent, `0` otherwise).
+- **Moderated fan chat:** Realtime match chat with a strict **5 messages / 10 seconds** rate limit (`HTTP 429`) and **AI moderation** blocking abuse (`HTTP 422`).
+- **Grounded, non-blocking AI:**
+  - **Commentary (M6a):** One line per delivery generated from ball data only, **never blocking** the live feed.
+  - **Ask the Match (M6b):** Answers questions from stored match data only, **never inventing stats**, and refusing questions the data cannot answer.
+  - **Innings Summary (G2):** Generates 3 grounded highlights when an innings ends.
+- **Security & roles:** Authentication with server-side **`fan`** and **`admin`** role enforcement (`POST /api/matches/:id/simulate` is admin-only).
+- **Scale readiness (G1):** WebSocket hub supports scaling across multiple instances using Redis Pub/Sub.
+
+---
+
+## 2. Our Approach
+
+### Hot Path vs. AI Path Isolation
+The core principle is **never letting an external LLM delay live scores**:
+1. **Hot Path (target < 50 ms):** Ball simulator commits the delivery with an atomic monotonic `seq` counter (`$inc: { lastSeq: 1 }`), calculates the exact scoreboard, locks/scores predictions, and broadcasts a **pre-serialized JSON frame** to all subscribed WebSocket clients.
+2. **Async AI Path (non-blocking):** Immediately *after* broadcasting the ball, `serviceCommentary.js` enqueues a fire-and-forget job onto a bounded worker queue (`concurrency = 2`, `maxQueue = 200`). It updates MongoDB and pushes a separate `commentary` WebSocket event matched by `seq`. On innings end, it triggers a 3-highlight `innings_summary` event.
+3. **Sync AI Paths (request-scoped):**
+   - **Chat moderation:** Runs rate limit (`429`) → normalized keyword/leetspeak pre-filter → LLM JSON classifier (`422` if abusive). Rejected messages are never saved or broadcast.
+   - **Ask the Match (4-stage anti-hallucination pipeline):** `detectIntent()` allowlist → MongoDB aggregation `facts` → refusal gate (unsupported questions are refused **without calling the LLM**) → `temperature: 0` LLM + `passesNumericVerification()` (discards any reply containing a number absent from `facts` and returns a deterministic fact template).
+
+### Gap-Free Reconnect Replay
+- When `demo` completes both innings and loops back, `loopCount` increments and innings resets to `1`, while **`lastSeq` keeps strictly increasing forever** (never resets to `1`).
+- Reconnecting sockets pass `?matchId=demo&since=<lastSeq>`. The hub puts them in `REPLAYING` state, queries `seq > since` in ascending order, buffers concurrent live events in a bounded per-socket queue, deduplicates via `_lastSentSeq`, drains the buffer in order, and transitions atomically to `LIVE`.
+
+### Defense-in-Depth Auth & Web Security
+- **Dual JWT + rotation:** Short-lived access token (`JWT_SECRET`, `15m`) + long-lived refresh token (`JWT_REFRESH_SECRET`, `7d`). Only the **SHA-256 hash** (`refreshTokenHash`) is stored in MongoDB, rotated on every refresh with `crypto.timingSafeEqual` reuse detection.
+- **Browser + API support:** Sets **`HttpOnly` cookies** (`token`, `refreshToken`) + **`csrfToken` double-submit cookie** (`X-CSRF-Token` header verified on mutating cookie-authenticated requests) while remaining 100% compatible with `Authorization: Bearer <token>` clients (Postman / contract tests).
+- **Zero `localStorage` tokens:** Frontend keeps no JWTs in JS storage and syncs login/logout across browser tabs via `BroadcastChannel`.
+- **Additional hardening:** `bcrypt` hashing, email/name normalization in both service and schema, Joi validation (`stripUnknown: true`), sliding-window brute-force rate limiters on `/login`, `/signup`, and `/refresh`, centralized `AppError` / `middlewareErrorHandler`, and security response headers (`nosniff`, `DENY`, `Referrer-Policy`, `Permissions-Policy`).
+
+### Pagination & API Versioning
+- **API versioning:** Canonical `/api/v1/...` routes (`X-API-Version: v1` header) aliased at `/api/...` for evaluation contract compatibility.
+- **Right pagination per data shape:**
+  - `GET /matches/:id/balls` — **forward cursor** (`?since=<seq>&limit=<n>`, `limit + 1` fetch trick)
+  - `GET /matches/:id/chat` — **backward cursor** (`?before=<messageId>&limit=<n>`, no duplicate/skipped rows during live chat)
+  - `GET /matches/:id/leaderboard` — **page/offset** (`?page=<p>&limit=<n>`, single MongoDB `$facet` query)
+
+---
+
+## 3. Architecture Diagrams
+
+### 3.1 System Architecture (Supports G1 Multi-Instance Scaling)
+
+```mermaid
+flowchart TB
+    subgraph Clients["Clients (Mobile-First Web & Test Harness)"]
+        WEB["React (Vite) App"]
+        PM["Postman / Contract Tests"]
+        WS50["50x WebSocket Load Test"]
+    end
+
+    subgraph Ingress["Reverse Proxy (Optional G1)"]
+        NGX["Nginx (HTTP + WS Upgrade)"]
+    end
+
+    subgraph Cluster["Node.js + Express + ws Cluster"]
+        subgraph Node1["API + WS Instance 1 (Leader: Simulator)"]
+            API1["Express REST (/api/v1 & /api)"]
+            HUB1["wsHub (/ws)"]
+            SIM["serviceSimulator (demo, <= 3s)"]
+            AIW["serviceCommentary (Async Queue)"]
+        end
+        subgraph Node2["API + WS Instance 2"]
+            API2["Express REST (/api/v1 & /api)"]
+            HUB2["wsHub (/ws)"]
+        end
+    end
+
+    subgraph Data["State & Messaging"]
+        MDB[("MongoDB (Mongoose)")]
+        RD[("Redis Pub/Sub (or In-Memory Fallback)")]
+    end
+
+    subgraph AI["External LLM Provider"]
+        LLM["Gemini / Groq / OpenRouter (via serviceLlm)"]
+    end
+
+    WEB & PM & WS50 -->|"REST + WS"| NGX
+    NGX --> API1 & HUB1
+    NGX --> API2 & HUB2
+
+    SIM -->|"Atomic $inc seq + Save + Lock/Score"| MDB
+    SIM -->|"Publish ball / leaderboard"| RD
+    SIM -.->|"Enqueue (non-blocking)"| AIW
+
+    API1 & API2 -->|"Queries & Aggregations"| MDB
+    API1 & API2 -->|"Publish chat"| RD
+    API1 & API2 -->|"Ask (M6b) & Moderation (M5)"| LLM
+
+    AIW -->|"Aggregate Innings Facts"| MDB
+    AIW -->|"Commentary / 3 Highlights"| LLM
+    AIW -->|"Update aiCommentary / Summary"| MDB
+    AIW -->|"Publish commentary / innings_summary"| RD
+
+    RD -->|"Subscribe match:*:events"| HUB1
+    RD -->|"Subscribe match:*:events"| HUB2
+    HUB1 & HUB2 -->|"Pre-serialized JSON (< 1s)"| NGX
+```
+
+### 3.2 Reconnect Replay Flow (Zero Missed Balls, Zero Duplicates)
+
+```mermaid
+sequenceDiagram
+    participant Client as Fan Client (last seq = 40)
+    participant Hub as wsHub.js
+    participant DB as MongoDB
+    participant Bus as pubsubEventBus.js
+
+    Client->>Hub: Connect /ws?matchId=demo&since=40
+    Note over Hub: State = REPLAYING (liveBuffer active)
+    Hub->>DB: Find balls WHERE matchId='demo' AND seq > 40 SORT seq ASC
+    par Live ball arrives mid-replay
+        Bus-->>Hub: ball seq=43
+        Hub->>Hub: Push seq=43 to client _liveBuffer
+    and DB returns missed balls
+        DB-->>Hub: [seq=41, seq=42]
+    end
+    Hub-->>Client: Send seq=41, then seq=42
+    Note over Hub: Drain _liveBuffer where seq > _lastSentSeq (42)
+    Hub-->>Client: Send seq=43
+    Note over Hub: State = LIVE (direct broadcast)
+    Bus-->>Hub: ball seq=44
+    Hub-->>Client: Send seq=44
+```
+
+---
+
+## 4. Strategy & Tech Stack
+
+### Tech Stack (Pure JavaScript MERN)
+
+| Layer | Technology | Why It Was Chosen |
+| :--- | :--- | :--- |
+| **Database (`M`)** | MongoDB + Mongoose | Atomic `$inc` counters for monotonic `seq`, unique compound indexes (`E11000 -> 409`), fast aggregation pipelines for Ask-the-Match & `$facet` leaderboards. |
+| **Backend (`E` / `N`)** | Node.js + Express 4 (CommonJS) | Clean `routes -> middleware -> controllers -> services -> models` layering; fast, lightweight REST surface. |
+| **Realtime** | Native `ws` + Redis (`ioredis`) | Matches `/ws?matchId=<id>&since=<seq>` directly with zero Socket.IO framing overhead; `ioredis` powers multi-instance Pub/Sub (**G1**) with automatic in-memory fallback. |
+| **Frontend (`R`)** | React 18 + Vite (JSX) | Mobile-first tabbed UI on phones, 2-column dashboard on desktop, accessible ARIA landmarks, zero `localStorage` tokens. |
+| **Validation & Auth** | Joi + `bcrypt` + `jsonwebtoken` + `crypto` | Schema-driven validation (`stripUnknown: true`), SHA-256 refresh token hashing, `HttpOnly` cookies + CSRF double-submit + Bearer compatibility. |
+| **AI / LLM** | Provider-agnostic `serviceLlm.js` | Supports Gemini, OpenAI-compatible APIs (Groq, OpenRouter), and deterministic `mock` fallbacks with `AbortController` timeouts. |
+| **Prompts** | `promptTemplates.js` | Explicit **ROLE**, **CONTEXT**, **RULES**, XML prompt-injection delimiters, strict **OUTPUT FORMAT**, and **few-shot examples**. |
+| **Testing** | Node built-in `node:test` + `ws` | Zero heavy test dependencies; unit tests, full REST contract suite, and 50-client WS fan-out/replay load test. |
+
+### Scaling Strategy (What Breaks First at 100,000 Fans?)
+
+| Bottleneck | Failure Mode | Mitigation |
+| :--- | :--- | :--- |
+| **1. JSON serialization CPU** | Calling `JSON.stringify` 100k times per ball blocks the event loop. | Already pre-serialized **once** per event in `wsHub.js` (`perMessageDeflate: false`). |
+| **2. Single-node socket limits** | OS file descriptors & heap saturate around ~20k–50k idle sockets. | Run multiple stateless WS pods subscribed to Redis Pub/Sub (or NATS/Kafka) behind an L7 load balancer. |
+| **3. Reconnect thundering herd** | Mass reconnects flood MongoDB with `seq > X` queries. | Serve recent replay tails from a Redis Sorted Set, plus jittered exponential backoff on clients (already in `useMatchSocket.js`). |
+| **4. LLM rate limits & cost** | Generating commentary per user triggers 429s immediately. | Commentary runs **once per ball per match**; cache common `/ask` intents; keyword pre-filter runs before moderation LLM. |
+| **5. Leaderboard & chat contention** | Repeated aggregations / burst writes hit primary DB. | Move incremental leaderboard scores to Redis Sorted Sets (`ZINCRBY`) and distributed rate limits/revocations to Redis. |
+
+---
+
+## 5. Project Structure
+
+Every backend subfolder follows a **`<folder><Name>.js` camelCase** naming convention:
+
+```text
+krickbuzz_live/
+├── README.md                          # Project overview, architecture & setup guide
+├── .gitignore                         # Ignores node_modules, .env files, keys, build outputs
+├── docker-compose.yml                 # Skeleton for MongoDB rs0, Redis, api-1, api-2, Nginx (G1)
+├── nginx/
+│   └── nginx.conf                     # Reverse proxy skeleton for multi-instance WS scaling
+├── backend/
+│   ├── package.json
+│   ├── .env.example                   # Documented environment variable template
+│   ├── BACKEND_OVERVIEW.md            # Detailed backend coverage & walkthrough cheat sheet
+│   ├── postman_collection.json        # Importable Postman v2.1 collection (6 folders, 20 requests)
+│   ├── src/
+│   │   ├── server.js                  # HTTP + WS bootstrap, seed, simulator, graceful shutdown
+│   │   ├── app.js                     # Security headers, CORS, CSRF guard, /api/v1 & /api alias
+│   │   ├── config.js                  # Env loading & startup validation
+│   │   ├── db/
+│   │   │   ├── dbConnect.js           # Mongoose connect + SRV DNS fallback + replica-set check
+│   │   │   └── dbSeed.js              # Idempotent admin user & `demo` match seeder
+│   │   ├── models/
+│   │   │   ├── modelUser.js
+│   │   │   ├── modelMatch.js
+│   │   │   ├── modelBall.js
+│   │   │   ├── modelPrediction.js
+│   │   │   ├── modelChatMessage.js
+│   │   │   └── modelInningsSummary.js
+│   │   ├── validators/
+│   │   │   └── validatorSchemas.js    # Centralized Joi schemas for all endpoints
+│   │   ├── middleware/
+│   │   │   ├── middlewareAuth.js      # Bearer + HttpOnly cookie JWT verification & RBAC
+│   │   │   ├── middlewareSecurity.js  # Security headers & CSRF double-submit verification
+│   │   │   ├── middlewareValidate.js  # Reusable Joi validation middleware
+│   │   │   ├── middlewareRateLimit.js # Chat (5/10s) & auth brute-force rate limiters
+│   │   │   └── middlewareErrorHandler.js
+│   │   ├── routes/
+│   │   │   ├── routeV1.js             # Aggregates all v1 routes (X-API-Version: v1)
+│   │   │   ├── routeHealth.js
+│   │   │   ├── routeAuth.js
+│   │   │   ├── routeMatch.js
+│   │   │   ├── routePrediction.js
+│   │   │   ├── routeChat.js
+│   │   │   └── routeAsk.js
+│   │   ├── controllers/
+│   │   │   ├── controllerHealth.js
+│   │   │   ├── controllerAuth.js
+│   │   │   ├── controllerMatch.js
+│   │   │   ├── controllerPrediction.js
+│   │   │   ├── controllerChat.js
+│   │   │   └── controllerAsk.js
+│   │   ├── services/
+│   │   │   ├── serviceAuth.js         # bcrypt, dual JWT, SHA-256 refresh rotation, logout
+│   │   │   ├── serviceMatch.js        # Match queries & cursor-paginated ball replay
+│   │   │   ├── serviceMatchEngine.js  # Atomic seq, scoreboard math, lock/score predictions
+│   │   │   ├── serviceSimulator.js    # Always-live `demo` loop (<= 3s, no overlapping ticks)
+│   │   │   ├── servicePrediction.js   # Prediction rules, scoring (10/3/0), $facet leaderboard
+│   │   │   ├── serviceChat.js         # Rate limit, moderation, persist & WS fan-out
+│   │   │   ├── serviceModeration.js   # Keyword/leetspeak filter + LLM JSON moderation
+│   │   │   ├── serviceAskMatch.js     # Intent router -> agg facts -> refusal -> numeric verifier
+│   │   │   ├── serviceCommentary.js   # Async ball commentary (M6a) & innings summary (G2)
+│   │   │   └── serviceLlm.js          # Gemini / OpenAI-compatible / mock gateway
+│   │   ├── prompts/
+│   │   │   └── promptTemplates.js     # Structured ROLE/CONTEXT/RULES/few-shot prompts
+│   │   ├── pubsub/
+│   │   │   └── pubsubEventBus.js      # Redis Pub/Sub + in-memory fallback + tail cache
+│   │   ├── ws/
+│   │   │   └── wsHub.js               # /ws hub with REPLAYING->LIVE buffer & heartbeat
+│   │   └── utils/
+│   │       ├── utilApiResponse.js     # Standardized sendSuccess / sendError helpers
+│   │       ├── utilAppError.js        # AppError operational error class
+│   │       ├── utilCookies.js         # HttpOnly auth & CSRF cookie helpers
+│   │       └── utilLogger.js          # Structured JSON logger
+│   └── tests/
+│       ├── unit/core.test.js          # Scoreboard, scoring, moderation, verifier, auth tests
+│       ├── integration/contract.test.js # Full REST contract test suite
+│       └── ws-load.js                 # 50-client latency (< 1s) + reconnect replay test
+└── frontend/
+    ├── package.json
+    ├── vite.config.js
+    ├── index.html
+    ├── .env.example
+    └── src/
+        ├── main.jsx                   # Wraps <App /> with <AuthProvider>
+        ├── App.jsx                    # Sticky header, LIVE status pill, match switch, auth bar
+        ├── index.css                  # Mobile-first dark-emerald responsive design system
+        ├── api/client.js              # Cookie + CSRF + single-flight 401 refresh API client
+        ├── context/contextAuth.jsx    # useReducer auth state + cross-tab BroadcastChannel sync
+        ├── hooks/useMatchSocket.js    # Reconnecting WS hook with ?since=<lastSeq> & backoff
+        ├── components/
+        │   ├── Scoreboard.jsx         # Runs/wickets/overs/CRR, recent chips, innings summary
+        │   ├── BallFeed.jsx           # Live ball timeline with async AI commentary
+        │   ├── Predictions.jsx        # Next-over bucket picks & scored points tracker
+        │   ├── Leaderboard.jsx        # Live rankings with page pagination
+        │   ├── Chat.jsx               # Realtime chat with cursor pagination, 422/429 UI
+        │   └── AskMatch.jsx           # Grounded Q&A with suggestion chips & refusal badge
+        └── pages/
+            ├── MatchCentre.jsx        # Mobile tabbed layout / desktop 2-column dashboard
+            ├── AuthModal.jsx          # Accessible login/signup dialog (Escape key support)
+            └── AdminControls.jsx      # Admin-only simulation buttons
+```
+
+---
+
+## 6. API Contract & WebSocket Protocol
+
+All REST routes are mounted at **both** `/api/v1/...` (versioned) and `/api/...` (contract alias).
+
+| Method & Path | Auth | Purpose |
+| :--- | :--- | :--- |
+| `GET /health` | Public | Returns `{ success: true, status: "ok" }` (`503` if DB down) |
+| `POST /auth/signup` | Public (`rate limited`) | Register `fan`, set cookies, return `{ token, refreshToken, user }` |
+| `POST /auth/login` | Public (`rate limited`) | Login, rotate refresh hash, set cookies, return `{ token, refreshToken, user }` |
+| `POST /auth/refresh` | Refresh token (body/cookie) | Rotate access + refresh tokens with reuse detection |
+| `POST /auth/logout` | Access or refresh token | Revoke access token, set `refreshTokenHash = null`, clear cookies |
+| `GET /auth/me` | Bearer / cookie | Current authenticated user profile |
+| `GET /matches` | Public | List matches with live scoreboards |
+| `GET /matches/:id` | Public | Match details, scoreboard, recent 20 balls, innings summaries |
+| `GET /matches/:id/balls?since=<seq>&limit=<n>` | Public | Forward cursor-paginated ball replay |
+| `POST /matches/:id/simulate` | **`admin` only** | Simulate 1–24 balls or custom delivery |
+| `POST /matches/:id/predictions` | Bearer / cookie | Predict next over (`0-5`, `6-10`, `11+`); `409` duplicate/locked |
+| `GET /matches/:id/predictions/me` | Bearer / cookie | Current user's picks and earned points |
+| `GET /matches/:id/leaderboard?page=<p>&limit=<n>` | Public | Page-paginated ranked leaderboard |
+| `GET /matches/:id/chat?before=<id>&limit=<n>` | Public | Backward cursor-paginated chat history |
+| `POST /matches/:id/chat` | Bearer / cookie | Rate-limited (`429`) + AI-moderated (`422`) realtime chat |
+| `POST /matches/:id/ask` | Public / Optional Auth | Grounded Q&A with refusal gate & numeric verifier |
+| `WS /ws?matchId=<id>&since=<seq>` | Public | Events: `ball`, `commentary`, `prediction_locked`, `leaderboard`, `chat`, `innings_summary` |
+
+---
+
+## 7. Quick Start & Testing
+
+### Prerequisites
+- Node.js 20+ (LTS)
+- MongoDB (local or MongoDB Atlas URI)
+- Optional: Redis (for **G1** multi-instance Pub/Sub; falls back to in-memory automatically)
+- Optional: Gemini, Groq, or OpenRouter API key (falls back to deterministic templates when blank)
+
+### 1. Run Backend (`http://localhost:4000`)
+```powershell
+cd backend
+copy .env.example .env   # Fill in MONGODB_URI, JWT_SECRET, JWT_REFRESH_SECRET, ADMIN_PASSWORD
+npm install
+npm run dev              # Runs nodemon src/server.js (auto-seeds admin + `demo` match)
+```
+
+### 2. Run Frontend (`http://localhost:5173`)
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+### 3. Run Automated Tests
+From `backend/`:
+```powershell
+# Unit tests (no running server required)
+npm test
+
+# Start the server in Terminal 1 (`npm run dev`), then in Terminal 2:
+npm run test:integration   # Full REST contract tests
+npm run test:ws            # 50 concurrent WS clients (< 1s) + reconnect replay check
+```
+
+For manual API testing, import [backend/postman_collection.json](backend/postman_collection.json) into Postman (6 folders, 20 pre-configured requests). For a deeper backend walkthrough reference, see [backend/BACKEND_OVERVIEW.md](backend/BACKEND_OVERVIEW.md).
