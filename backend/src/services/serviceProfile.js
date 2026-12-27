@@ -106,6 +106,11 @@ async function changePassword(userId, { currentPassword, newPassword }) {
   if (!user) {
     throw AppError.notFound("User not found");
   }
+  if (!user.passwordHash) {
+    throw AppError.badRequest(
+      "This account uses Google Sign-In. Use 'Reset via Email' to set a local password."
+    );
+  }
 
   const valid = await bcrypt.compare(currentPassword, user.passwordHash);
   if (!valid) {

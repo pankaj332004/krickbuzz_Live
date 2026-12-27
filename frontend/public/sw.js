@@ -1,5 +1,5 @@
-// Service worker for offline PWA shell + cached live scorecard fallback
-const CACHE_NAME = "krikbuzz-live-v1";
+// Service worker for offline PWA shell + cached public scorecard fallback
+const CACHE_NAME = "krikbuzz-live-v2";
 const APP_SHELL = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -24,7 +24,17 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
 
-  // Network-first with cache fallback for scorecard / match API GETs
+  // Never cache private auth/profile endpoints
+  if (
+    url.pathname.startsWith("/api/v1/auth") ||
+    url.pathname.startsWith("/api/auth") ||
+    url.pathname.startsWith("/api/v1/profile") ||
+    url.pathname.startsWith("/api/profile")
+  ) {
+    return;
+  }
+
+  // Network-first with safe cache fallback for public match/scorecard GETs
   if (url.pathname.startsWith("/api/")) {
     event.respondWith(
       fetch(request)
@@ -35,12 +45,12 @@ self.addEventListener("fetch", (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(request))
+        .catch(async () => (await caches.match(request)) || Response.error())
     );
     return;
   }
 
-  // Stale-while-revalidate for static assets and app shell
+  // Stale-while-revalidate for same-origin static assets and app shell
   if (url.origin === self.location.origin) {
     event.respondWith(
       caches.match(request).then((cached) => {
@@ -52,7 +62,7 @@ self.addEventListener("fetch", (event) => {
             }
             return res;
           })
-          .catch(() => cached);
+          .catch(() => cached || Response.error());
         return cached || networkFetch;
       })
     );

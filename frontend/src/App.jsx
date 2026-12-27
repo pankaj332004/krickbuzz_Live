@@ -14,9 +14,12 @@ const STATUS_LABELS = {
 };
 
 export default function App() {
-  const { status, user, isAuthenticated, logout, submitting } = useAuth();
+  const { status, user, isAuthenticated, logout, refreshUser, submitting } = useAuth();
   const [authOpen, setAuthOpen] = useState(() =>
     new URLSearchParams(window.location.search).has("resetToken")
+  );
+  const [oauthNotice, setOauthNotice] = useState(() =>
+    new URLSearchParams(window.location.search).get("oauthError") || ""
   );
   const [urlResetToken, setUrlResetToken] = useState(
     () => new URLSearchParams(window.location.search).get("resetToken") || ""
@@ -49,6 +52,16 @@ export default function App() {
   useEffect(() => {
     loadMatches();
   }, [loadMatches]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("oauth") === "success") {
+      refreshUser();
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (params.has("oauthError")) {
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, [refreshUser]);
 
   useEffect(() => {
     const onPopState = () => setCurrentPath(window.location.pathname || "/");
@@ -201,6 +214,11 @@ export default function App() {
       </header>
 
       <main className="app-main">
+        {oauthNotice && (
+          <div className="inline-feedback inline-feedback--error" role="alert">
+            Google sign-in failed: {oauthNotice}
+          </div>
+        )}
         {isProfilePage ? (
           <ProfilePage
             onBack={() => navigate("/")}

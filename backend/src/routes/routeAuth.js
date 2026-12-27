@@ -48,6 +48,9 @@ router.post(
   validate({ body: resetPasswordSchema }),
   authController.resetPassword
 );
+// Google OAuth 2.0
+router.get("/google", authController.googleLogin);
+router.get("/google/callback", authController.googleCallback);
 // Logout accepts either a valid access token OR a refresh token (body/cookie)
 router.post("/logout", authController.logout);
 router.get("/me", authenticateToken, authController.me);

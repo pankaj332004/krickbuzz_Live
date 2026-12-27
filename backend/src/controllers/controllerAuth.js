@@ -1,9 +1,15 @@
 // HTTP handlers for auth endpoints (inputs pre-validated by Joi middleware)
+const crypto = require("crypto");
 const authService = require("../services/serviceAuth");
 const { asyncHandler } = require("../middleware/middlewareErrorHandler");
 const { AppError } = require("../utils/utilAppError");
 const { sendSuccess } = require("../utils/utilApiResponse");
-const { parseCookies, setAuthCookies, clearAuthCookies } = require("../utils/utilCookies");
+const {
+  parseCookies,
+  setAuthCookies,
+  clearAuthCookies,
+  getBaseCookieOptions,
+} = require("../utils/utilCookies");
 
 const signup = asyncHandler(async (req, res) => {
   const result = await authService.signup(req.body);
@@ -67,4 +73,73 @@ const resetPassword = asyncHandler(async (req, res) => {
   return sendSuccess(res, 200, result);
 });
 
-module.exports = { signup, login, refresh, logout, forgotPassword, resetPassword, me };
+function googleLogin(req, res) {
+  const state = crypto.randomBytes(24).toString("hex");
+  const redirectUri = authService.getGoogleCallbackUrl(req);
+  const authUrl = authService.buildGoogleAuthUrl({ state, redirectUri });
+
+  // Store state in HttpOnly cookie to prevent OAuth CSRF on callback
+  res.cookie("oauthState", state, {
+    ...getBaseCookieOptions(),
+    sameSite: "lax", // Must be sent on cross-site GET redirect back from Google
+    maxAge: 10 * 60 * 1000,
+  });
+
+  return res.redirect(authUrl);
+}
+
+const googleCallback = asyncHandler(async (req, res) => {
+  const frontendBase = (
+    process.env.FRONTEND_URL ||
+    process.env.CORS_ORIGIN ||
+    "http://localhost:5173"
+  )
+    .trim()
+    .replace(/\/$/, "");
+
+  const cookies = parseCookies(req);
+  const expectedState = cookies.oauthState || "";
+  const incomingState = typeof req.query.state === "string" ? req.query.state : "";
+  const code = typeof req.query.code === "string" ? req.query.code : "";
+  const oauthError = typeof req.query.error === "string" ? req.query.error : "";
+
+  res.clearCookie("oauthState", { ...getBaseCookieOptions(), sameSite: "lax" });
+
+  if (oauthError) {
+    return res.redirect(`${frontendBase}/?oauthError=${encodeURIComponent(oauthError)}`);
+  }
+
+  if (
+    !expectedState ||
+    !incomingState ||
+    expectedState.length !== incomingState.length ||
+    !crypto.timingSafeEqual(Buffer.from(expectedState), Buffer.from(incomingState))
+  ) {
+    return res.redirect(`${frontendBase}/?oauthError=${encodeURIComponent("Invalid OAuth state")}`);
+  }
+
+  if (!code) {
+    return res.redirect(`${frontendBase}/?oauthError=${encodeURIComponent("Missing Google code")}`);
+  }
+
+  try {
+    const redirectUri = authService.getGoogleCallbackUrl(req);
+    const result = await authService.authenticateWithGoogleCode({ code, redirectUri });
+    setAuthCookies(res, result);
+    return res.redirect(`${frontendBase}/?oauth=success`);
+  } catch (err) {
+    return res.redirect(`${frontendBase}/?oauthError=${encodeURIComponent(err.message)}`);
+  }
+});
+
+module.exports = {
+  signup,
+  login,
+  refresh,
+  logout,
+  forgotPassword,
+  resetPassword,
+  googleLogin,
+  googleCallback,
+  me,
+};

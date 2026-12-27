@@ -150,6 +150,9 @@ async function login({ email, password }) {
   if (!user) {
     throw AppError.unauthorized("Invalid credentials");
   }
+  if (!user.passwordHash) {
+    throw AppError.unauthorized("This account uses Google Sign-In. Please continue with Google.");
+  }
 
   const valid = await bcrypt.compare(password, user.passwordHash);
   if (!valid) {
@@ -323,6 +326,102 @@ async function resetPassword({ token, newPassword }) {
   return { message: "Password has been reset successfully. Please log in again." };
 }
 
+function isGoogleOAuthConfigured() {
+  return Boolean(
+    process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim()
+  );
+}
+
+function getGoogleCallbackUrl(req) {
+  if (process.env.GOOGLE_CALLBACK_URL?.trim()) {
+    return process.env.GOOGLE_CALLBACK_URL.trim();
+  }
+  const proto = req.headers["x-forwarded-proto"] || req.protocol || "http";
+  const host = req.get("host") || "localhost:4000";
+  return `${proto}://${host}/api/v1/auth/google/callback`;
+}
+
+function buildGoogleAuthUrl({ state, redirectUri }) {
+  if (!isGoogleOAuthConfigured()) {
+    throw new AppError(503, "Google OAuth is not configured on the server");
+  }
+  const params = new URLSearchParams({
+    client_id: process.env.GOOGLE_CLIENT_ID.trim(),
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: "openid email profile",
+    state,
+    prompt: "select_account",
+  });
+  return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+}
+
+async function authenticateWithGoogleCode({ code, redirectUri }) {
+  if (!isGoogleOAuthConfigured()) {
+    throw new AppError(503, "Google OAuth is not configured on the server");
+  }
+
+  // 1. Exchange authorization code for Google OAuth tokens
+  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: process.env.GOOGLE_CLIENT_ID.trim(),
+      client_secret: process.env.GOOGLE_CLIENT_SECRET.trim(),
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code",
+    }),
+  });
+
+  const tokenData = await tokenRes.json().catch(() => ({}));
+  if (!tokenRes.ok || !tokenData.access_token) {
+    throw AppError.unauthorized(
+      tokenData.error_description || "Failed to exchange Google authorization code"
+    );
+  }
+
+  // 2. Fetch verified user profile from Google OpenID Connect userinfo
+  const profileRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+    headers: { Authorization: `Bearer ${tokenData.access_token}` },
+  });
+  const profile = await profileRes.json().catch(() => ({}));
+
+  if (!profileRes.ok || !profile.email || !profile.email_verified) {
+    throw AppError.unauthorized("Google account email is missing or not verified");
+  }
+
+  const normalizedEmail = normalizeEmail(profile.email);
+  const normalizedName = normalizeName(profile.name || normalizedEmail.split("@")[0]);
+
+  let user = await User.findOne({
+    $or: [{ googleId: profile.sub }, { email: normalizedEmail }],
+  });
+
+  if (!user) {
+    // Always assign role='fan' on public OAuth signup
+    user = await User.create({
+      email: normalizedEmail,
+      name: normalizedName,
+      role: "fan",
+      authProvider: "google",
+      googleId: profile.sub,
+      avatarUrl: profile.picture || null,
+    });
+  } else {
+    const updates = {};
+    if (!user.googleId) updates.googleId = profile.sub;
+    if (!user.avatarUrl && profile.picture) updates.avatarUrl = profile.picture;
+    if (Object.keys(updates).length > 0) {
+      await User.updateOne({ _id: user._id }, { $set: updates });
+      Object.assign(user, updates);
+    }
+  }
+
+  Logger.info(`Google OAuth login succeeded for userId=${user._id}`);
+  return await issueAuthTokens(user);
+}
+
 module.exports = {
   signup,
   login,
@@ -330,6 +429,10 @@ module.exports = {
   logout,
   requestPasswordReset,
   resetPassword,
+  isGoogleOAuthConfigured,
+  getGoogleCallbackUrl,
+  buildGoogleAuthUrl,
+  authenticateWithGoogleCode,
   revokeToken,
   isTokenRevoked,
   normalizeEmail,

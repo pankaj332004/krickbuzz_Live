@@ -43,16 +43,18 @@ The core principle is **never letting an external LLM delay live scores**:
 - **Zero `localStorage` tokens:** Frontend keeps no JWTs in JS storage and syncs login/logout across browser tabs via `BroadcastChannel`.
 - **Additional hardening:** `bcrypt` hashing, email/name normalization in both service and schema, Joi validation (`stripUnknown: true`), sliding-window brute-force rate limiters on `/login`, `/signup`, and `/refresh`, centralized `AppError` / `middlewareErrorHandler`, and security response headers (`nosniff`, `DENY`, `Referrer-Policy`, `Permissions-Policy`).
 
-### Pagination, API Versioning & Bonus Features
+### Pagination, API Versioning, Auth & Standalone Features
 - **API versioning:** Canonical `/api/v1/...` routes (`X-API-Version: v1` header) aliased at `/api/...` for evaluation contract compatibility, plus interactive Swagger UI at `/api/docs`.
+- **Google OAuth 2.0 & Password Flows:** CSRF-protected Google OAuth (`/auth/google` & `/google/callback`), direct password update (`PATCH /profile/password`), and Nodemailer SMTP password reset email (`?resetToken=` auto-open).
+- **Profile & Media Uploads:** Dedicated `/profile` page with Multer (`memoryStorage`) + Cloudinary cloud upload (with automatic local disk fallback).
 - **Right pagination per data shape:**
   - `GET /matches/:id/balls` — **forward cursor** (`?since=<seq>&limit=<n>`, `limit + 1` fetch trick)
   - `GET /matches/:id/chat` — **backward cursor** (`?before=<messageId>&limit=<n>`, no duplicate/skipped rows during live chat)
   - `GET /matches/:id/leaderboard` — **page/offset** (`?page=<p>&limit=<n>`, single MongoDB `$facet` query)
-- **Bonus features (+30 pts):**
-  - **PWA offline scorecard:** `manifest.webmanifest`, `sw.js` service worker caching app shell & `/api/` match responses, plus offline scorecard fallback.
-  - **Wicket browser notifications:** Opt-in `Alerts: On/Off` toggle firing desktop/mobile `Notification` alerts whenever a wicket falls.
-  - **Voice "Ask the Match":** Browser `SpeechRecognition` mic input + spoken `speechSynthesis` reply in `AskMatch.jsx`.
+- **Standalone & Bonus features:**
+  - **Live Win-Probability Bar & Manhattan Chart:** Real-time Innings 2 chase win probability, over-by-over run chart, and full Batting/Bowling/Fall-of-Wickets scorecard (`GET /matches/:id/scorecard`).
+  - **Multi-Match & Live Reactions:** Admin **Create Match** (`POST /matches`), ephemeral stadium emoji reactions over WebSocket, and Web Audio sound effects (`Sound: On/Off`).
+  - **PWA, Wicket Alerts & Voice AI:** Offline scorecard service worker (`sw.js`), opt-in browser wicket notifications (`Alerts: On/Off`), and Voice "Ask the Match" (`SpeechRecognition`).
 
 ---
 
@@ -185,6 +187,7 @@ krickbuzz_live/
 ├── backend/
 │   ├── Dockerfile                     # Production Node 20 Alpine container
 │   ├── package.json
+│   ├── nodemon.json                   # Auto-restarts on src/ and .env changes
 │   ├── .env.example                   # Documented environment variable template
 │   ├── BACKEND_OVERVIEW.md            # Detailed backend coverage & walkthrough cheat sheet
 │   ├── docs/
@@ -210,6 +213,7 @@ krickbuzz_live/
 │   │   │   ├── middlewareAuth.js      # Bearer + HttpOnly cookie JWT verification & RBAC
 │   │   │   ├── middlewareSecurity.js  # Security headers & CSRF double-submit verification
 │   │   │   ├── middlewareValidate.js  # Reusable Joi validation middleware
+│   │   │   ├── middlewareUpload.js    # Multer memoryStorage (2MB, strict image MIME)
 │   │   │   ├── middlewareRateLimit.js # Chat (5/10s) & auth brute-force rate limiters
 │   │   │   └── middlewareErrorHandler.js
 │   │   ├── routes/
@@ -217,6 +221,7 @@ krickbuzz_live/
 │   │   │   ├── routeHealth.js
 │   │   │   ├── routeDocs.js           # Interactive Swagger UI (/api/docs) & JSON (/api/docs.json)
 │   │   │   ├── routeAuth.js
+│   │   │   ├── routeProfile.js        # /profile, /profile/password, /profile/avatar
 │   │   │   ├── routeMatch.js
 │   │   │   ├── routePrediction.js
 │   │   │   ├── routeChat.js
@@ -224,13 +229,16 @@ krickbuzz_live/
 │   │   ├── controllers/
 │   │   │   ├── controllerHealth.js
 │   │   │   ├── controllerAuth.js
+│   │   │   ├── controllerProfile.js
 │   │   │   ├── controllerMatch.js
 │   │   │   ├── controllerPrediction.js
 │   │   │   ├── controllerChat.js
 │   │   │   └── controllerAsk.js
 │   │   ├── services/
-│   │   │   ├── serviceAuth.js         # bcrypt, dual JWT, SHA-256 refresh rotation, logout
-│   │   │   ├── serviceMatch.js        # Match queries & cursor-paginated ball replay
+│   │   │   ├── serviceAuth.js         # bcrypt, dual JWT, Google OAuth, reset tokens, logout
+│   │   │   ├── serviceProfile.js      # Profile CRUD, password change, Cloudinary/disk upload
+│   │   │   ├── serviceEmail.js        # Nodemailer SMTP password reset emails
+│   │   │   ├── serviceMatch.js        # Match creation, full scorecard, win prob & ball replay
 │   │   │   ├── serviceMatchEngine.js  # Atomic seq, scoreboard math, lock/score predictions
 │   │   │   ├── serviceSimulator.js    # Always-live `demo` loop (<= 3s, no overlapping ticks)
 │   │   │   ├── servicePrediction.js   # Prediction rules, scoring (10/3/0), $facet leaderboard
@@ -264,23 +272,26 @@ krickbuzz_live/
     │   ├── manifest.webmanifest       # PWA installability manifest
     │   └── sw.js                      # Offline scorecard & app shell service worker
     └── src/
-        ├── main.jsx                   # Wraps <App /> with <AuthProvider>
-        ├── App.jsx                    # Sticky header, LIVE status pill, match switch, auth bar
+        ├── main.jsx                   # Wraps <App /> with <AuthProvider> + registers sw.js
+        ├── App.jsx                    # Sticky header, LIVE pill, sound/alerts, /profile route
         ├── index.css                  # Mobile-first dark-emerald responsive design system
-        ├── api/client.js              # Cookie + CSRF + single-flight 401 refresh API client
+        ├── api/client.js              # Cookie + CSRF + FormData + 401 refresh API client
         ├── context/contextAuth.jsx    # useReducer auth state + cross-tab BroadcastChannel sync
-        ├── hooks/useMatchSocket.js    # Reconnecting WS hook with ?since=<lastSeq> & backoff
+        ├── hooks/useMatchSocket.js    # Reconnecting WS hook with ?since=<lastSeq> & reactions
+        ├── utils/soundEffects.js      # Web Audio API chimes for 4s, 6s, and wickets
         ├── components/
-        │   ├── Scoreboard.jsx         # Runs/wickets/overs/CRR, recent chips, innings summary
+        │   ├── Scoreboard.jsx         # Score, CRR, Win Probability bar, floating reactions
+        │   ├── ScorecardTab.jsx       # Full batting/bowling/FOW tables + Manhattan chart
         │   ├── BallFeed.jsx           # Live ball timeline with async AI commentary
         │   ├── Predictions.jsx        # Next-over bucket picks & scored points tracker
         │   ├── Leaderboard.jsx        # Live rankings with page pagination
         │   ├── Chat.jsx               # Realtime chat with cursor pagination, 422/429 UI
-        │   └── AskMatch.jsx           # Grounded Q&A with suggestion chips & refusal badge
+        │   └── AskMatch.jsx           # Grounded Q&A with voice Mic & refusal badge
         └── pages/
             ├── MatchCentre.jsx        # Mobile tabbed layout / desktop 2-column dashboard
-            ├── AuthModal.jsx          # Accessible login/signup dialog (Escape key support)
-            └── AdminControls.jsx      # Admin-only simulation buttons
+            ├── ProfilePage.jsx        # Dedicated /profile page (avatar, name, password reset)
+            ├── AuthModal.jsx          # Login, signup, Google OAuth & ?resetToken= dialog
+            └── AdminControls.jsx      # Admin-only simulation & Create Match controls
 ```
 
 ---
@@ -297,9 +308,16 @@ All REST routes are mounted at **both** `/api/v1/...` (versioned) and `/api/...`
 | `POST /auth/login` | Public (`rate limited`) | Login, rotate refresh hash, set cookies, return `{ token, refreshToken, user }` |
 | `POST /auth/refresh` | Refresh token (body/cookie) | Rotate access + refresh tokens with reuse detection |
 | `POST /auth/logout` | Access or refresh token | Revoke access token, set `refreshTokenHash = null`, clear cookies |
+| `POST /auth/forgot-password` | Public (`rate limited`) | Send password reset email link (15m SHA-256 token) |
+| `POST /auth/reset-password` | Public | Confirm new password using email reset token |
+| `GET /auth/google` & `/google/callback` | Public | Google OAuth 2.0 sign-in with CSRF `state` cookie |
 | `GET /auth/me` | Bearer / cookie | Current authenticated user profile |
-| `GET /matches` | Public | List matches with live scoreboards |
-| `GET /matches/:id` | Public | Match details, scoreboard, recent 20 balls, innings summaries |
+| `GET /profile` & `PATCH /profile` | Bearer / cookie | Fetch profile or update display name |
+| `PATCH /profile/password` | Bearer / cookie | Direct password change (`currentPassword`, `newPassword`) |
+| `POST /profile/avatar` | Bearer / cookie | Upload profile photo via Multer + Cloudinary/local disk |
+| `GET /matches` & `POST /matches` | Public / **`admin`** | List matches or create a new live match |
+| `GET /matches/:id` | Public | Match details, scoreboard, win probability, recent balls, summaries |
+| `GET /matches/:id/scorecard` | Public | Batting, bowling, Fall of Wickets & Manhattan over chart |
 | `GET /matches/:id/balls?since=<seq>&limit=<n>` | Public | Forward cursor-paginated ball replay |
 | `POST /matches/:id/simulate` | **`admin` only** | Simulate 1–24 balls or custom delivery |
 | `POST /matches/:id/predictions` | Bearer / cookie | Predict next over (`0-5`, `6-10`, `11+`); `409` duplicate/locked |
