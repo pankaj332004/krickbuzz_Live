@@ -2,7 +2,6 @@
 const Ball = require("../models/modelBall");
 const InningsSummary = require("../models/modelInningsSummary");
 const eventBus = require("../pubsub/pubsubEventBus");
-const wsHub = require("../ws/wsHub");
 const { generateText } = require("./serviceLlm");
 const {
   buildBallCommentaryPrompt,
@@ -61,6 +60,7 @@ async function generateBallCommentary(ball) {
   const fallback = buildFallbackCommentary(facts);
 
   // Save daily LLM quota when no fans are watching the match live
+  const wsHub = require("../ws/wsHub");
   if (wsHub.getSubscriberCount(ball.matchId) === 0) {
     return fallback;
   }
