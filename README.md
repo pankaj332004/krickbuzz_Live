@@ -311,8 +311,14 @@ krickbuzz_live/
 #### Desktop Match Centre
 ![Krikbuzz Live Desktop Match Centre](docs/screenshots/desktop-match-centre.png)
 
-#### Mobile-First View
-<img src="docs/screenshots/mobile-match-centre.png" alt="Krikbuzz Live Mobile Match Centre" width="360" />
+#### Sign In & Google OAuth
+![Krikbuzz Live Sign In Modal](docs/screenshots/login-page.png)
+
+#### Create Account (Sign Up)
+![Krikbuzz Live Sign Up Modal](docs/screenshots/signup-page.png)
+
+#### User Profile & Account Security
+![Krikbuzz Live User Profile Page](docs/screenshots/profile-page.jpg)
 
 ---
 
