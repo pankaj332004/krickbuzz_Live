@@ -21,7 +21,7 @@ function parseRetryDelayMs(detail, fallbackMs = 10000) {
     return 15 * 60 * 1000;
   }
 
-  const match = detail.match(/retry in\s+([\d.]+)s/i);
+  const match = detail.match(/(?:retry|try again) in\s+([\d.]+)s/i);
   if (match) {
     const sec = Number(match[1]);
     if (Number.isFinite(sec) && sec > 0) {

@@ -49,6 +49,10 @@ class WsHub {
     return this.wss;
   }
 
+  getSubscriberCount(matchId) {
+    return this.rooms.get(String(matchId))?.size || 0;
+  }
+
   safeSend(ws, rawPayload) {
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(rawPayload);

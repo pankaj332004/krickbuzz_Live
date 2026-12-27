@@ -1,7 +1,6 @@
 # Krikbuzz Live
 
 A real-time, mobile-first cricket match centre with AI commentary, grounded Q&A, over predictions, a live leaderboard, moderated fan chat, and gap-free WebSocket replay — built on the **MERN stack (pure JavaScript)**.
-
 ---
 
 ## 1. Problem Statement
@@ -371,3 +370,12 @@ npm run test:ws            # 50 concurrent WS clients (< 1s) + reconnect replay 
 ```
 
 For manual API testing, open Swagger UI at **`http://localhost:4000/api/docs`** or import [backend/docs/postman_collection.json](backend/docs/postman_collection.json) into Postman (6 folders, 20 pre-configured requests). For a deeper backend walkthrough reference, see [backend/BACKEND_OVERVIEW.md](backend/BACKEND_OVERVIEW.md).
+
+---
+
+## 8. Live Deployment
+
+- **Frontend (Vercel):** https://live-match-pulse.vercel.app
+- **Backend API (Render):** https://krickbuzz-live-mtlh.onrender.com
+- **Interactive API Docs (Swagger):** https://krickbuzz-live-mtlh.onrender.com/api/docs
+- **Health Check:** https://krickbuzz-live-mtlh.onrender.com/api/health

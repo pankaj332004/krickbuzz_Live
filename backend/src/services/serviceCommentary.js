@@ -2,6 +2,7 @@
 const Ball = require("../models/modelBall");
 const InningsSummary = require("../models/modelInningsSummary");
 const eventBus = require("../pubsub/pubsubEventBus");
+const wsHub = require("../ws/wsHub");
 const { generateText } = require("./serviceLlm");
 const {
   buildBallCommentaryPrompt,
@@ -11,7 +12,7 @@ const Logger = require("../utils/utilLogger");
 
 const MAX_CONCURRENCY = 2;
 const MAX_QUEUE_SIZE = 200;
-const ROUTINE_COMMENTARY_MIN_GAP_MS = 5000; // Keeps simulator <= 12 RPM on Gemini Free Tier (15 RPM cap)
+const ROUTINE_COMMENTARY_MIN_GAP_MS = 8000; // Keeps simulator <= 7.5 RPM (safe for 10-15 RPM Free Tiers)
 
 const queue = [];
 let activeWorkers = 0;
@@ -59,7 +60,12 @@ async function generateBallCommentary(ball) {
   const facts = buildBallFacts(ball);
   const fallback = buildFallbackCommentary(facts);
 
-  // Always use LLM for key moments (wickets, 4s, 6s); pace routine balls to stay under 15 RPM
+  // Save daily LLM quota when no fans are watching the match live
+  if (wsHub.getSubscriberCount(ball.matchId) === 0) {
+    return fallback;
+  }
+
+  // Always use LLM for key moments (wickets, 4s, 6s); pace routine balls to stay under Free Tier RPM caps
   const isKeyMoment = facts.isWicket || facts.runsBatter === 4 || facts.runsBatter === 6;
   const now = Date.now();
   if (!isKeyMoment && now - lastCommentaryLlmAt < ROUTINE_COMMENTARY_MIN_GAP_MS) {
