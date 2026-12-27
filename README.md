@@ -43,12 +43,16 @@ The core principle is **never letting an external LLM delay live scores**:
 - **Zero `localStorage` tokens:** Frontend keeps no JWTs in JS storage and syncs login/logout across browser tabs via `BroadcastChannel`.
 - **Additional hardening:** `bcrypt` hashing, email/name normalization in both service and schema, Joi validation (`stripUnknown: true`), sliding-window brute-force rate limiters on `/login`, `/signup`, and `/refresh`, centralized `AppError` / `middlewareErrorHandler`, and security response headers (`nosniff`, `DENY`, `Referrer-Policy`, `Permissions-Policy`).
 
-### Pagination & API Versioning
-- **API versioning:** Canonical `/api/v1/...` routes (`X-API-Version: v1` header) aliased at `/api/...` for evaluation contract compatibility.
+### Pagination, API Versioning & Bonus Features
+- **API versioning:** Canonical `/api/v1/...` routes (`X-API-Version: v1` header) aliased at `/api/...` for evaluation contract compatibility, plus interactive Swagger UI at `/api/docs`.
 - **Right pagination per data shape:**
   - `GET /matches/:id/balls` — **forward cursor** (`?since=<seq>&limit=<n>`, `limit + 1` fetch trick)
   - `GET /matches/:id/chat` — **backward cursor** (`?before=<messageId>&limit=<n>`, no duplicate/skipped rows during live chat)
   - `GET /matches/:id/leaderboard` — **page/offset** (`?page=<p>&limit=<n>`, single MongoDB `$facet` query)
+- **Bonus features (+30 pts):**
+  - **PWA offline scorecard:** `manifest.webmanifest`, `sw.js` service worker caching app shell & `/api/` match responses, plus offline scorecard fallback.
+  - **Wicket browser notifications:** Opt-in `Alerts: On/Off` toggle firing desktop/mobile `Notification` alerts whenever a wicket falls.
+  - **Voice "Ask the Match":** Browser `SpeechRecognition` mic input + spoken `speechSynthesis` reply in `AskMatch.jsx`.
 
 ---
 
@@ -174,15 +178,18 @@ Every backend subfolder follows a **`<folder><Name>.js` camelCase** naming conve
 ```text
 krickbuzz_live/
 ├── README.md                          # Project overview, architecture & setup guide
-├── .gitignore                         # Ignores node_modules, .env files, keys, build outputs
-├── docker-compose.yml                 # Skeleton for MongoDB rs0, Redis, api-1, api-2, Nginx (G1)
+├── .gitignore                         # Ignores node_modules, *.env files, keys, build outputs
+├── docker-compose.yml                 # MongoDB rs0, Redis, api-1, api-2, Nginx (G1)
 ├── nginx/
-│   └── nginx.conf                     # Reverse proxy skeleton for multi-instance WS scaling
+│   └── nginx.conf                     # Round-robin HTTP + WS Upgrade proxy across api-1 & api-2
 ├── backend/
+│   ├── Dockerfile                     # Production Node 20 Alpine container
 │   ├── package.json
 │   ├── .env.example                   # Documented environment variable template
 │   ├── BACKEND_OVERVIEW.md            # Detailed backend coverage & walkthrough cheat sheet
-│   ├── postman_collection.json        # Importable Postman v2.1 collection (6 folders, 20 requests)
+│   ├── docs/
+│   │   ├── swagger.json               # OpenAPI 3.0.3 spec (served at /api/docs)
+│   │   └── postman_collection.json    # Importable Postman v2.1 collection (6 folders, 20 requests)
 │   ├── src/
 │   │   ├── server.js                  # HTTP + WS bootstrap, seed, simulator, graceful shutdown
 │   │   ├── app.js                     # Security headers, CORS, CSRF guard, /api/v1 & /api alias
@@ -208,6 +215,7 @@ krickbuzz_live/
 │   │   ├── routes/
 │   │   │   ├── routeV1.js             # Aggregates all v1 routes (X-API-Version: v1)
 │   │   │   ├── routeHealth.js
+│   │   │   ├── routeDocs.js           # Interactive Swagger UI (/api/docs) & JSON (/api/docs.json)
 │   │   │   ├── routeAuth.js
 │   │   │   ├── routeMatch.js
 │   │   │   ├── routePrediction.js
@@ -249,8 +257,12 @@ krickbuzz_live/
 └── frontend/
     ├── package.json
     ├── vite.config.js
-    ├── index.html
+    ├── index.html                     # PWA manifest & theme metadata
     ├── .env.example
+    ├── public/
+    │   ├── icon.svg
+    │   ├── manifest.webmanifest       # PWA installability manifest
+    │   └── sw.js                      # Offline scorecard & app shell service worker
     └── src/
         ├── main.jsx                   # Wraps <App /> with <AuthProvider>
         ├── App.jsx                    # Sticky header, LIVE status pill, match switch, auth bar
@@ -280,6 +292,7 @@ All REST routes are mounted at **both** `/api/v1/...` (versioned) and `/api/...`
 | Method & Path | Auth | Purpose |
 | :--- | :--- | :--- |
 | `GET /health` | Public | Returns `{ success: true, status: "ok" }` (`503` if DB down) |
+| `GET /api/docs` | Public | Interactive Swagger UI (spec at `GET /api/docs.json`) |
 | `POST /auth/signup` | Public (`rate limited`) | Register `fan`, set cookies, return `{ token, refreshToken, user }` |
 | `POST /auth/login` | Public (`rate limited`) | Login, rotate refresh hash, set cookies, return `{ token, refreshToken, user }` |
 | `POST /auth/refresh` | Refresh token (body/cookie) | Rotate access + refresh tokens with reuse detection |
@@ -322,7 +335,13 @@ npm install
 npm run dev
 ```
 
-### 3. Run Automated Tests
+### 3. Run 2-Instance G1 Cluster with Docker
+```powershell
+docker compose up --build
+```
+Starts MongoDB (`rs0`), Redis, `api-1` (simulator), `api-2`, and Nginx load balancer on `http://localhost:4000` (with WebSocket `/ws` fan-out via Redis Pub/Sub).
+
+### 4. Run Automated Tests
 From `backend/`:
 ```powershell
 # Unit tests (no running server required)
@@ -333,4 +352,4 @@ npm run test:integration   # Full REST contract tests
 npm run test:ws            # 50 concurrent WS clients (< 1s) + reconnect replay check
 ```
 
-For manual API testing, import [backend/postman_collection.json](backend/postman_collection.json) into Postman (6 folders, 20 pre-configured requests). For a deeper backend walkthrough reference, see [backend/BACKEND_OVERVIEW.md](backend/BACKEND_OVERVIEW.md).
+For manual API testing, open Swagger UI at **`http://localhost:4000/api/docs`** or import [backend/docs/postman_collection.json](backend/docs/postman_collection.json) into Postman (6 folders, 20 pre-configured requests). For a deeper backend walkthrough reference, see [backend/BACKEND_OVERVIEW.md](backend/BACKEND_OVERVIEW.md).

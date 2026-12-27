@@ -1,5 +1,5 @@
-// Grounded Ask-the-Match AI Q&A interface (M6b)
-import { useState } from "react";
+// Grounded Ask-the-Match AI Q&A with Voice input (Web Speech API) (M6b + Bonus)
+import { useRef, useState } from "react";
 import { askApi } from "../api/client";
 
 const SUGGESTIONS = [
@@ -10,13 +10,21 @@ const SUGGESTIONS = [
   "Will it rain tomorrow?",
 ];
 
+function getSpeechRecognitionCtor() {
+  if (typeof window === "undefined") return null;
+  return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+}
+
 export default function AskMatch({ matchId }) {
   const [question, setQuestion] = useState("");
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [listening, setListening] = useState(false);
   const [error, setError] = useState(null);
+  const recognitionRef = useRef(null);
+  const speechSupported = Boolean(getSpeechRecognitionCtor());
 
-  async function submitQuestion(qText) {
+  async function submitQuestion(qText, speakReply = false) {
     const trimmed = qText.trim();
     if (!trimmed || !matchId || loading) return;
 
@@ -36,11 +44,51 @@ export default function AskMatch({ matchId }) {
         },
         ...prev,
       ]);
+
+      if (speakReply && typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(data.answer));
+      }
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
+  }
+
+  function toggleVoice() {
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      return;
+    }
+
+    const SpeechRecognition = getSpeechRecognitionCtor();
+    if (!SpeechRecognition) return;
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = "en-IN";
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript || "";
+      if (transcript.trim()) {
+        submitQuestion(transcript, true);
+      }
+    };
+    recognition.onerror = () => {
+      setError("Could not capture voice input. Please try typing or allow microphone access.");
+      setListening(false);
+    };
+    recognition.onend = () => {
+      setListening(false);
+    };
+
+    recognitionRef.current = recognition;
+    setError(null);
+    setListening(true);
+    recognition.start();
   }
 
   return (
@@ -83,6 +131,18 @@ export default function AskMatch({ matchId }) {
           onChange={(e) => setQuestion(e.target.value)}
           disabled={loading}
         />
+        {speechSupported && (
+          <button
+            type="button"
+            className={`secondary-btn ${listening ? "voice-active" : ""}`}
+            onClick={toggleVoice}
+            disabled={loading}
+            aria-label={listening ? "Stop voice input" : "Ask by voice"}
+            title="Voice Ask the Match"
+          >
+            {listening ? "Listening..." : "Mic"}
+          </button>
+        )}
         <button type="submit" className="primary-btn" disabled={loading || !question.trim()}>
           {loading ? "..." : "Ask"}
         </button>

@@ -18,6 +18,9 @@ export default function App() {
   const [matches, setMatches] = useState([]);
   const [selectedMatchId, setSelectedMatchId] = useState("demo");
   const [socketMeta, setSocketMeta] = useState({ connectionState: "connecting", lastSeq: 0 });
+  const [wicketAlerts, setWicketAlerts] = useState(
+    () => typeof Notification !== "undefined" && Notification.permission === "granted"
+  );
 
   useEffect(() => {
     matchApi
@@ -35,6 +38,19 @@ export default function App() {
   const handleSocketStatusChange = useCallback((meta) => {
     setSocketMeta(meta);
   }, []);
+
+  async function toggleWicketAlerts() {
+    if (typeof Notification === "undefined") return;
+    if (wicketAlerts) {
+      setWicketAlerts(false);
+      return;
+    }
+    const perm =
+      Notification.permission === "granted"
+        ? "granted"
+        : await Notification.requestPermission();
+    setWicketAlerts(perm === "granted");
+  }
 
   return (
     <div className="app-shell">
@@ -58,6 +74,17 @@ export default function App() {
         </div>
 
         <div className="header-right">
+          {typeof Notification !== "undefined" && (
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={toggleWicketAlerts}
+              aria-pressed={wicketAlerts}
+              title="Browser notifications for wickets"
+            >
+              {wicketAlerts ? "Alerts: On" : "Alerts: Off"}
+            </button>
+          )}
           {matches.length > 1 && (
             <label className="sr-only" htmlFor="match-select">
               Select match
@@ -107,6 +134,7 @@ export default function App() {
       <main className="app-main">
         <MatchCentre
           matchId={selectedMatchId}
+          wicketAlertsEnabled={wicketAlerts}
           onRequireAuth={() => setAuthOpen(true)}
           onSocketStatusChange={handleSocketStatusChange}
         />

@@ -18,7 +18,12 @@ const TABS = [
   { id: "rankings", label: "Rankings" },
 ];
 
-export default function MatchCentre({ matchId, onRequireAuth, onSocketStatusChange }) {
+export default function MatchCentre({
+  matchId,
+  wicketAlertsEnabled = false,
+  onRequireAuth,
+  onSocketStatusChange,
+}) {
   const [activeTab, setActiveTab] = useState("feed");
   const [match, setMatch] = useState(null);
   const [scoreboard, setScoreboard] = useState(null);
@@ -27,6 +32,7 @@ export default function MatchCentre({ matchId, onRequireAuth, onSocketStatusChan
   const [newestSeq, setNewestSeq] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [offlineCached, setOfflineCached] = useState(false);
 
   // Realtime signals forwarded to child panels
   const [incomingChat, setIncomingChat] = useState(null);
@@ -48,11 +54,39 @@ export default function MatchCentre({ matchId, onRequireAuth, onSocketStatusChan
         setScoreboard(data.scoreboard);
         setBalls(data.recentBalls || []);
         setSummaries(data.summaries || []);
+        setOfflineCached(false);
         const last = data.recentBalls?.[data.recentBalls.length - 1];
         if (last?.seq) setNewestSeq(last.seq);
+        try {
+          localStorage.setItem(
+            `krikbuzz_offline_${matchId}`,
+            JSON.stringify({
+              match: data.match,
+              scoreboard: data.scoreboard,
+              recentBalls: data.recentBalls || [],
+              summaries: data.summaries || [],
+            })
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
       })
       .catch((err) => {
-        if (!cancelled) setError(err.message);
+        if (cancelled) return;
+        try {
+          const cached = JSON.parse(localStorage.getItem(`krikbuzz_offline_${matchId}`) || "null");
+          if (cached?.match) {
+            setMatch(cached.match);
+            setScoreboard(cached.scoreboard);
+            setBalls(cached.recentBalls || []);
+            setSummaries(cached.summaries || []);
+            setOfflineCached(true);
+            return;
+          }
+        } catch {
+          // Ignore corrupt cache
+        }
+        setError(err.message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -75,6 +109,17 @@ export default function MatchCentre({ matchId, onRequireAuth, onSocketStatusChan
       setNewestSeq(event.seq);
       if (event.scoreboard) {
         setScoreboard(event.scoreboard);
+      }
+      if (
+        wicketAlertsEnabled &&
+        event.isWicket &&
+        typeof Notification !== "undefined" &&
+        Notification.permission === "granted"
+      ) {
+        new Notification("WICKET on Krikbuzz Live!", {
+          body: `${event.dismissedBatter || event.batter} (${event.wicketType || "out"}) — ${event.scoreboard?.runs ?? 0}/${event.scoreboard?.wickets ?? 0} (${event.scoreboard?.overs || "0.0"} ov)`,
+          icon: "/icon.svg",
+        });
       }
       setMatch((prev) => {
         if (!prev) return prev;
@@ -130,7 +175,7 @@ export default function MatchCentre({ matchId, onRequireAuth, onSocketStatusChan
         ].sort((a, b) => a.innings - b.innings);
       });
     }
-  }, []);
+  }, [wicketAlertsEnabled]);
 
   const initialSeq = match?.lastSeq || 0;
   const { connectionState, lastSeq } = useMatchSocket({
@@ -161,6 +206,12 @@ export default function MatchCentre({ matchId, onRequireAuth, onSocketStatusChan
           recentBalls={balls}
           summaries={summaries}
         />
+
+        {offlineCached && (
+          <div className="inline-feedback inline-feedback--success" role="status">
+            Offline mode — showing last cached scorecard.
+          </div>
+        )}
 
         <AdminControls matchId={matchId} />
 

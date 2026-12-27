@@ -11,9 +11,11 @@ const Logger = require("../utils/utilLogger");
 
 const MAX_CONCURRENCY = 2;
 const MAX_QUEUE_SIZE = 200;
+const ROUTINE_COMMENTARY_MIN_GAP_MS = 5000; // Keeps simulator <= 12 RPM on Gemini Free Tier (15 RPM cap)
 
 const queue = [];
 let activeWorkers = 0;
+let lastCommentaryLlmAt = 0;
 
 function buildBallFacts(ball) {
   return {
@@ -57,12 +59,20 @@ async function generateBallCommentary(ball) {
   const facts = buildBallFacts(ball);
   const fallback = buildFallbackCommentary(facts);
 
+  // Always use LLM for key moments (wickets, 4s, 6s); pace routine balls to stay under 15 RPM
+  const isKeyMoment = facts.isWicket || facts.runsBatter === 4 || facts.runsBatter === 6;
+  const now = Date.now();
+  if (!isKeyMoment && now - lastCommentaryLlmAt < ROUTINE_COMMENTARY_MIN_GAP_MS) {
+    return fallback;
+  }
+  lastCommentaryLlmAt = now;
+
   const { systemPrompt, userPrompt } = buildBallCommentaryPrompt({ ballFacts: facts });
   const raw = await generateText({
     systemPrompt,
     userPrompt,
     temperature: 0.2,
-    timeoutMs: Number(process.env.LLM_TIMEOUT_MS) || 3500,
+    timeoutMs: Number(process.env.LLM_TIMEOUT_MS) || 8000,
   });
 
   if (!raw) return fallback;

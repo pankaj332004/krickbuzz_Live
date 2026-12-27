@@ -242,6 +242,11 @@ button:disabled {
   cursor: not-allowed;
 }
 
+.voice-active {
+  border-color: var(--wicket);
+  color: #fca5a5;
+}
+
 /* Layout */
 .centre-layout {
   display: grid;
