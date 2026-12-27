@@ -1,9 +1,15 @@
 // Secure API client using HttpOnly cookies + CSRF double-submit header
 // Never stores JWT tokens in localStorage or sessionStorage (XSS-safe).
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:4000").replace(/\/$/, "");
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:4000").replace(/\/$/, "");
 const API_PREFIX = `${API_BASE}/api/v1`;
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export function resolveMediaUrl(url) {
+  if (!url) return "";
+  if (url.startsWith("http://") || url.startsWith("https://")) return url;
+  return `${API_BASE}${url.startsWith("/") ? "" : "/"}${url}`;
+}
 
 let refreshPromise = null;
 let sessionExpiredHandler = null;
@@ -57,9 +63,10 @@ async function refreshSessionOnce() {
 
 export async function apiRequest(path, { method = "GET", body, retryOn401 = true } = {}) {
   const upperMethod = method.toUpperCase();
+  const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
   const headers = {};
 
-  if (body !== undefined) {
+  if (body !== undefined && !isFormData) {
     headers["Content-Type"] = "application/json";
   }
 
@@ -75,7 +82,7 @@ export async function apiRequest(path, { method = "GET", body, retryOn401 = true
     method: upperMethod,
     credentials: "include",
     headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body === undefined ? undefined : isFormData ? body : JSON.stringify(body),
   });
 
   // Automatically rotate cookies once on 401 for non-auth endpoints
@@ -109,11 +116,36 @@ export const authApi = {
   login: (payload) => apiRequest("/auth/login", { method: "POST", body: payload, retryOn401: false }),
   refresh: () => apiRequest("/auth/refresh", { method: "POST", body: {}, retryOn401: false }),
   logout: () => apiRequest("/auth/logout", { method: "POST", body: {}, retryOn401: false }),
+  forgotPassword: (email) =>
+    apiRequest("/auth/forgot-password", { method: "POST", body: { email }, retryOn401: false }),
+  resetPassword: ({ token, newPassword }) =>
+    apiRequest("/auth/reset-password", {
+      method: "POST",
+      body: { token, newPassword },
+      retryOn401: false,
+    }),
+};
+
+export const profileApi = {
+  get: () => apiRequest("/profile"),
+  update: ({ name }) => apiRequest("/profile", { method: "PATCH", body: { name } }),
+  changePassword: ({ currentPassword, newPassword }) =>
+    apiRequest("/profile/password", {
+      method: "PATCH",
+      body: { currentPassword, newPassword },
+    }),
+  uploadAvatar: (file) => {
+    const form = new FormData();
+    form.append("avatar", file);
+    return apiRequest("/profile/avatar", { method: "POST", body: form });
+  },
 };
 
 export const matchApi = {
   list: () => apiRequest("/matches"),
+  create: (payload) => apiRequest("/matches", { method: "POST", body: payload }),
   getDetails: (matchId) => apiRequest(`/matches/${encodeURIComponent(matchId)}`),
+  getScorecard: (matchId) => apiRequest(`/matches/${encodeURIComponent(matchId)}/scorecard`),
   getBalls: (matchId, { since = 0, limit = 200 } = {}) =>
     apiRequest(`/matches/${encodeURIComponent(matchId)}/balls${buildQuery({ since, limit })}`),
   simulate: (matchId, payload = { count: 1 }) =>

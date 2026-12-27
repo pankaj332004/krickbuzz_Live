@@ -1,6 +1,6 @@
 // Auth state management (useReducer + HttpOnly cookie session + cross-tab sync)
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer } from "react";
-import { authApi, setSessionExpiredHandler } from "../api/client";
+import { authApi, profileApi, setSessionExpiredHandler } from "../api/client";
 
 const AuthContext = createContext(null);
 const AUTH_CHANNEL_NAME = "krikbuzz-auth";
@@ -15,7 +15,11 @@ const initialState = {
 function authReducer(state, action) {
   switch (action.type) {
     case "HYDRATE_START":
-      return { ...state, status: "loading", error: null };
+      return {
+        ...state,
+        status: state.user ? "authenticated" : "loading",
+        error: null,
+      };
     case "REQUEST_START":
       return { ...state, submitting: true, error: null };
     case "AUTH_SUCCESS":
@@ -64,7 +68,7 @@ export function AuthProvider({ children }) {
   const refreshUser = useCallback(async () => {
     dispatch({ type: "HYDRATE_START" });
     try {
-      const data = await authApi.me();
+      const data = await profileApi.get();
       if (data?.user) {
         dispatch({ type: "AUTH_SUCCESS", user: data.user });
       } else {

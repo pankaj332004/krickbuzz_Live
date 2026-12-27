@@ -18,6 +18,14 @@ function errorHandler(err, req, res, _next) {
     return sendError(res, 400, "Invalid JSON body");
   }
 
+  // Multer file upload errors
+  if (err.name === "MulterError") {
+    if (err.code === "LIMIT_FILE_SIZE") {
+      return sendError(res, 400, "Image file is too large (maximum 2MB allowed)");
+    }
+    return sendError(res, 400, err.message);
+  }
+
   // MongoDB duplicate key error (e.g. duplicate email or prediction)
   if (err.code === 11000) {
     return sendError(res, 409, "Duplicate resource conflict");

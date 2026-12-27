@@ -14,7 +14,14 @@ async function extractErrorReason(res) {
 }
 
 function parseRetryDelayMs(detail, fallbackMs = 10000) {
-  const match = detail && detail.match(/retry in\s+([\d.]+)s/i);
+  if (!detail) return fallbackMs;
+
+  // Daily quota exhausted -> back off for 15 minutes so logs aren't flooded
+  if (/per day/i.test(detail)) {
+    return 15 * 60 * 1000;
+  }
+
+  const match = detail.match(/retry in\s+([\d.]+)s/i);
   if (match) {
     const sec = Number(match[1]);
     if (Number.isFinite(sec) && sec > 0) {

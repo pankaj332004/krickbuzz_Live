@@ -1,4 +1,4 @@
-// Admin-only ball simulation controls (enforced server-side with 403 for fans)
+// Admin-only ball simulation & Create New Match controls (enforced server-side with 403 for fans)
 import { useState } from "react";
 import { matchApi } from "../api/client";
 import { useAuth } from "../context/contextAuth";
@@ -12,10 +12,17 @@ const QUICK_EVENTS = [
   { label: "Wicket", event: { batterRuns: 0, isLegal: true, isWicket: true, wicketType: "caught" } },
 ];
 
-export default function AdminControls({ matchId }) {
+export default function AdminControls({ matchId, onMatchCreated }) {
   const { isAdmin } = useAuth();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState(null);
+
+  const [showCreate, setShowCreate] = useState(false);
+  const [newId, setNewId] = useState("");
+  const [newTitle, setNewTitle] = useState("");
+  const [teamA, setTeamA] = useState("CSK");
+  const [teamB, setTeamB] = useState("MI");
+  const [oversLimit, setOversLimit] = useState(5);
 
   if (!isAdmin) return null;
 
@@ -35,12 +42,117 @@ export default function AdminControls({ matchId }) {
     }
   }
 
+  async function handleCreateMatch(e) {
+    e.preventDefault();
+    setBusy(true);
+    setStatus(null);
+    try {
+      const res = await matchApi.create({
+        id: newId.trim().toLowerCase(),
+        title: newTitle.trim(),
+        teamA: teamA.trim().toUpperCase(),
+        teamB: teamB.trim().toUpperCase(),
+        oversLimit: Number(oversLimit),
+      });
+      setStatus({
+        type: "success",
+        text: `Created match "${res.match.title}" (${res.match.id})!`,
+      });
+      setNewId("");
+      setNewTitle("");
+      setShowCreate(false);
+      onMatchCreated?.(res.match);
+    } catch (err) {
+      setStatus({ type: "error", text: err.message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="panel admin-panel" aria-label="Admin simulation controls">
       <div className="panel-header">
         <h2>Admin Controls</h2>
-        <span className="admin-badge">ADMIN ONLY</span>
+        <div className="admin-header-actions">
+          <button
+            type="button"
+            className="chip-btn"
+            onClick={() => setShowCreate((prev) => !prev)}
+          >
+            {showCreate ? "Close Form" : "+ New Match"}
+          </button>
+          <span className="admin-badge">ADMIN</span>
+        </div>
       </div>
+
+      {showCreate && (
+        <form className="create-match-form" onSubmit={handleCreateMatch}>
+          <div className="predict-row">
+            <label htmlFor="new-match-id">
+              Match Slug ID
+              <input
+                id="new-match-id"
+                type="text"
+                required
+                pattern="[a-z0-9-]+"
+                placeholder="ipl-final"
+                value={newId}
+                onChange={(e) => setNewId(e.target.value)}
+              />
+            </label>
+            <label htmlFor="new-match-overs">
+              Overs (1–20)
+              <input
+                id="new-match-overs"
+                type="number"
+                min={1}
+                max={20}
+                required
+                value={oversLimit}
+                onChange={(e) => setOversLimit(Number(e.target.value))}
+              />
+            </label>
+          </div>
+          <label htmlFor="new-match-title">
+            Title
+            <input
+              id="new-match-title"
+              type="text"
+              required
+              placeholder="Chennai vs Mumbai — Qualifier"
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+            />
+          </label>
+          <div className="predict-row">
+            <label htmlFor="new-match-teama">
+              Team A
+              <input
+                id="new-match-teama"
+                type="text"
+                required
+                maxLength={10}
+                value={teamA}
+                onChange={(e) => setTeamA(e.target.value)}
+              />
+            </label>
+            <label htmlFor="new-match-teamb">
+              Team B
+              <input
+                id="new-match-teamb"
+                type="text"
+                required
+                maxLength={10}
+                value={teamB}
+                onChange={(e) => setTeamB(e.target.value)}
+              />
+            </label>
+          </div>
+          <button type="submit" className="primary-btn" disabled={busy}>
+            {busy ? "Creating..." : "Create Live Match"}
+          </button>
+        </form>
+      )}
 
       <div className="admin-row">
         <button

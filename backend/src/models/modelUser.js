@@ -25,8 +25,20 @@ const userSchema = new Schema(
             enum: ["fan", "admin"],
             default: "fan"
         },
+        avatarUrl: {
+            type: String,
+            default: null
+        },
         refreshTokenHash: {
             type: String,
+            default: null
+        },
+        resetPasswordTokenHash: {
+            type: String,
+            default: null
+        },
+        resetPasswordExpiresAt: {
+            type: Date,
             default: null
         }
     }

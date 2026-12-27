@@ -107,6 +107,12 @@ const refreshRateLimiter = createRateLimitMiddleware({
   message: "Too many token refresh attempts. Please try again later.",
 });
 
+const forgotPasswordRateLimiter = createRateLimitMiddleware({
+  limiter: new SlidingWindowRateLimiter(5, 15 * 60 * 1000, "auth-forgot-password"),
+  keyFn: (req) => req.ip || "unknown",
+  message: "Too many password reset requests. Please try again later.",
+});
+
 // Keep default export backward-compatible for serviceChat.js (`require(...).isAllowed(...)`)
 chatRateLimiter.SlidingWindowRateLimiter = SlidingWindowRateLimiter;
 chatRateLimiter.createRateLimitMiddleware = createRateLimitMiddleware;
@@ -114,5 +120,6 @@ chatRateLimiter.chatRateLimiter = chatRateLimiter;
 chatRateLimiter.loginRateLimiter = loginRateLimiter;
 chatRateLimiter.signupRateLimiter = signupRateLimiter;
 chatRateLimiter.refreshRateLimiter = refreshRateLimiter;
+chatRateLimiter.forgotPasswordRateLimiter = forgotPasswordRateLimiter;
 
 module.exports = chatRateLimiter;

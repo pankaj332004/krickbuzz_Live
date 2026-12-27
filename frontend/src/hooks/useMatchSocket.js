@@ -1,5 +1,5 @@
 // WebSocket hook (/ws?matchId=<id>&since=<lastSeq>) with jittered exponential backoff
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const WS_BASE = (import.meta.env.VITE_WS_BASE_URL || "ws://localhost:4000").replace(/\/$/, "");
 const MAX_BACKOFF_MS = 15000;
@@ -18,6 +18,7 @@ export function useMatchSocket({
   const attemptRef = useRef(0);
   const reconnectTimerRef = useRef(null);
   const unmountedRef = useRef(false);
+  const socketRef = useRef(null);
 
   onEventRef.current = onEvent;
 
@@ -53,6 +54,7 @@ export function useMatchSocket({
 
       const ws = new WebSocket(url);
       activeSocket = ws;
+      socketRef.current = ws;
 
       ws.onopen = () => {
         if (unmountedRef.current) {
@@ -122,8 +124,16 @@ export function useMatchSocket({
         activeSocket.onclose = null;
         activeSocket.close();
       }
+      socketRef.current = null;
     };
   }, [matchId, enabled]);
 
-  return { connectionState, lastSeq };
+  const sendReaction = useCallback((emoji) => {
+    const ws = socketRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "reaction", emoji }));
+    }
+  }, []);
+
+  return { connectionState, lastSeq, sendReaction };
 }

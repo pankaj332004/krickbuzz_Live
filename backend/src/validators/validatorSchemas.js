@@ -5,6 +5,23 @@ const matchIdParamsSchema = Joi.object({
   id: Joi.string().trim().min(1).max(64).required(),
 });
 
+const createMatchSchema = Joi.object({
+  id: Joi.string()
+    .trim()
+    .lowercase()
+    .pattern(/^[a-z0-9-]+$/)
+    .min(2)
+    .max(40)
+    .required()
+    .messages({
+      "string.pattern.base": "Match 'id' must contain only lowercase letters, numbers, and hyphens",
+    }),
+  title: Joi.string().trim().min(3).max(120).required(),
+  teamA: Joi.string().trim().uppercase().min(2).max(10).required(),
+  teamB: Joi.string().trim().uppercase().min(2).max(10).required(),
+  oversLimit: Joi.number().integer().min(1).max(20).default(5),
+});
+
 const signupSchema = Joi.object({
   email: Joi.string().trim().lowercase().email().max(254).required().messages({
     "string.email": "A valid email is required",
@@ -36,6 +53,45 @@ const loginSchema = Joi.object({
 // Optional in body because browser clients authenticate via HttpOnly refreshToken cookie
 const refreshSchema = Joi.object({
   refreshToken: Joi.string().trim().min(1).optional(),
+});
+
+const forgotPasswordSchema = Joi.object({
+  email: Joi.string().trim().lowercase().email().max(254).required().messages({
+    "string.email": "A valid email is required",
+    "any.required": "A valid email is required",
+  }),
+});
+
+const resetPasswordSchema = Joi.object({
+  token: Joi.string().trim().min(16).required().messages({
+    "string.empty": "Reset token is required",
+    "any.required": "Reset token is required",
+  }),
+  newPassword: Joi.string().min(6).max(72).required().messages({
+    "string.min": "New password must be at least 6 characters",
+    "string.max": "New password must be 72 characters or fewer",
+    "any.required": "New password is required",
+  }),
+});
+
+const updateProfileSchema = Joi.object({
+  name: Joi.string().trim().min(1).max(80).required().messages({
+    "string.empty": "Name is required (1-80 characters)",
+    "string.max": "Name is required (1-80 characters)",
+    "any.required": "Name is required (1-80 characters)",
+  }),
+});
+
+const changePasswordSchema = Joi.object({
+  currentPassword: Joi.string().min(1).max(72).required().messages({
+    "string.empty": "Current password is required",
+    "any.required": "Current password is required",
+  }),
+  newPassword: Joi.string().min(6).max(72).required().messages({
+    "string.min": "New password must be at least 6 characters",
+    "string.max": "New password must be 72 characters or fewer",
+    "any.required": "New password is required",
+  }),
 });
 
 const ballsQuerySchema = Joi.object({
@@ -136,9 +192,14 @@ const askMatchSchema = Joi.object({
 
 module.exports = {
   matchIdParamsSchema,
+  createMatchSchema,
   signupSchema,
   loginSchema,
   refreshSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
+  updateProfileSchema,
+  changePasswordSchema,
   ballsQuerySchema,
   simulateSchema,
   predictionSchema,

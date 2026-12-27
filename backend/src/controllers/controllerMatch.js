@@ -9,12 +9,25 @@ const listMatches = asyncHandler(async (req, res) => {
   return sendSuccess(res, 200, { matches });
 });
 
+const createMatch = asyncHandler(async (req, res) => {
+  const match = await matchService.createMatch(req.body);
+  return sendSuccess(res, 201, { match });
+});
+
 const getMatch = asyncHandler(async (req, res) => {
   const details = await matchService.getMatchDetails(req.params.id);
   if (!details) {
     throw AppError.notFound("Match not found");
   }
   return sendSuccess(res, 200, details);
+});
+
+const getScorecard = asyncHandler(async (req, res) => {
+  const scorecard = await matchService.getFullScorecard(req.params.id);
+  if (!scorecard) {
+    throw AppError.notFound("Match not found");
+  }
+  return sendSuccess(res, 200, scorecard);
 });
 
 const getBalls = asyncHandler(async (req, res) => {
@@ -35,4 +48,4 @@ const simulate = asyncHandler(async (req, res) => {
   return sendSuccess(res, 200, result);
 });
 
-module.exports = { listMatches, getMatch, getBalls, simulate };
+module.exports = { listMatches, createMatch, getMatch, getScorecard, getBalls, simulate };

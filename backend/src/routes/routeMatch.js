@@ -5,6 +5,7 @@ const { authenticateToken, requireAdmin } = require("../middleware/middlewareAut
 const { validate } = require("../middleware/middlewareValidate");
 const {
   matchIdParamsSchema,
+  createMatchSchema,
   ballsQuerySchema,
   simulateSchema,
 } = require("../validators/validatorSchemas");
@@ -12,7 +13,15 @@ const {
 const router = express.Router();
 
 router.get("/", matchController.listMatches);
+router.post(
+  "/",
+  authenticateToken,
+  requireAdmin,
+  validate({ body: createMatchSchema }),
+  matchController.createMatch
+);
 router.get("/:id", validate({ params: matchIdParamsSchema }), matchController.getMatch);
+router.get("/:id/scorecard", validate({ params: matchIdParamsSchema }), matchController.getScorecard);
 router.get(
   "/:id/balls",
   validate({ params: matchIdParamsSchema, query: ballsQuerySchema }),

@@ -12,6 +12,9 @@ const HEARTBEAT_INTERVAL_MS = 25000;
 const MAX_REPLAY_BALLS = 500;
 const MAX_LIVE_BUFFER = 200;
 
+const ALLOWED_REACTION_EMOJIS = new Set(["🔥", "🏏", "💥", "😱", "👏", "🎉"]);
+const REACTION_COOLDOWN_MS = 350;
+
 class WsHub {
   constructor() {
     this.wss = null;
@@ -116,9 +119,30 @@ class WsHub {
     ws._lastSentSeq = shouldReplay ? parsedSince : 0;
     ws._state = shouldReplay ? "REPLAYING" : "LIVE";
     ws._liveBuffer = [];
+    ws._lastReactionAt = 0;
 
     ws.on("pong", () => {
       ws.isAlive = true;
+    });
+
+    // Ephemeral stadium reactions (zero DB writes; fan-out across rooms/Redis)
+    ws.on("message", (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString());
+        if (msg?.type === "reaction" && ALLOWED_REACTION_EMOJIS.has(msg.emoji)) {
+          const now = Date.now();
+          if (now - ws._lastReactionAt < REACTION_COOLDOWN_MS) return;
+          ws._lastReactionAt = now;
+          eventBus.publish(`match:${matchId}:events`, {
+            type: "reaction",
+            matchId,
+            emoji: msg.emoji,
+            id: `${now}-${Math.random().toString(36).slice(2, 7)}`,
+          });
+        }
+      } catch {
+        // Ignore malformed client frames
+      }
     });
 
     ws.on("close", () => {

@@ -56,4 +56,15 @@ function me(req, res) {
   });
 }
 
-module.exports = { signup, login, refresh, logout, me };
+const forgotPassword = asyncHandler(async (req, res) => {
+  const result = await authService.requestPasswordReset(req.body);
+  return sendSuccess(res, 200, result);
+});
+
+const resetPassword = asyncHandler(async (req, res) => {
+  const result = await authService.resetPassword(req.body);
+  clearAuthCookies(res);
+  return sendSuccess(res, 200, result);
+});
+
+module.exports = { signup, login, refresh, logout, forgotPassword, resetPassword, me };

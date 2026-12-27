@@ -1,4 +1,6 @@
-// Live scoreboard: runs, wickets, overs (legal balls only), run rate, recent balls, innings summary (G2)
+// Live scoreboard: runs, wickets, overs, CRR, Win Probability bar, floating reactions & G2 summary
+
+const REACTION_EMOJIS = ["🔥", "🏏", "💥", "😱", "👏"];
 
 function formatBallChip(ball) {
   if (!ball) return { label: "·", tone: "dot" };
@@ -12,13 +14,36 @@ function formatBallChip(ball) {
   return { label: String(total), tone: "run" };
 }
 
-export default function Scoreboard({ match, scoreboard, recentBalls, summaries }) {
+export default function Scoreboard({
+  match,
+  scoreboard,
+  winProbability,
+  recentBalls,
+  summaries,
+  floatingReactions = [],
+  onSendReaction,
+}) {
   const latest = recentBalls[recentBalls.length - 1] || null;
   const recentStrip = recentBalls.slice(-8);
   const latestSummary = summaries && summaries.length > 0 ? summaries[summaries.length - 1] : null;
 
   return (
     <section className="scoreboard-card" aria-label="Live scoreboard">
+      {/* Ephemeral floating stadium reactions */}
+      {floatingReactions.length > 0 && (
+        <div className="reaction-stage" aria-hidden="true">
+          {floatingReactions.map((r) => (
+            <span
+              key={r.id}
+              className="floating-emoji"
+              style={{ left: `${r.leftPct}%` }}
+            >
+              {r.emoji}
+            </span>
+          ))}
+        </div>
+      )}
+
       <div className="scoreboard-top">
         <div>
           <p className="match-title">{match?.title || "Live Cricket Match"}</p>
@@ -48,6 +73,30 @@ export default function Scoreboard({ match, scoreboard, recentBalls, summaries }
           <span className="rate-value">{Number(scoreboard?.runRate || 0).toFixed(2)}</span>
         </div>
       </div>
+
+      {/* Live Win Probability Bar (Innings 2 Chase) */}
+      {winProbability && (
+        <div className="winprob-box" aria-label="Win probability">
+          <div className="winprob-labels">
+            <span>
+              <strong>{winProbability.battingTeam}</strong> {winProbability.battingWinPct}%
+            </span>
+            <span className="winprob-chase">
+              Need {winProbability.runsNeeded} off {winProbability.ballsRemaining}b · RRR{" "}
+              {winProbability.requiredRunRate}
+            </span>
+            <span>
+              {winProbability.bowlingWinPct}% <strong>{winProbability.bowlingTeam}</strong>
+            </span>
+          </div>
+          <div className="winprob-track">
+            <div
+              className="winprob-fill"
+              style={{ width: `${winProbability.battingWinPct}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       {latest && (
         <div className="crease-row">
@@ -82,6 +131,26 @@ export default function Scoreboard({ match, scoreboard, recentBalls, summaries }
           )}
         </div>
       </div>
+
+      {/* Live Stadium Reaction Bar */}
+      {onSendReaction && (
+        <div className="reaction-bar" aria-label="Send live reaction">
+          <span className="strip-label">Cheer</span>
+          <div className="reaction-buttons">
+            {REACTION_EMOJIS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                className="reaction-btn"
+                onClick={() => onSendReaction(emoji)}
+                aria-label={`Send ${emoji} reaction`}
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {latestSummary && (
         <div className="summary-banner" role="region" aria-label={`Innings ${latestSummary.innings} summary`}>

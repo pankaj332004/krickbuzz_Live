@@ -49,6 +49,8 @@ test-results/
 # ==============================================================================
 logs/
 *.log
+uploads/
+backend/uploads/
 pids/
 *.pid
 *.seed

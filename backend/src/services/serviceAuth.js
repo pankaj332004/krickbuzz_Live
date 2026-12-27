@@ -5,6 +5,7 @@ const bcrypt = require("bcrypt");
 const User = require("../models/modelUser");
 const { AppError } = require("../utils/utilAppError");
 const Logger = require("../utils/utilLogger");
+const { sendPasswordResetEmail } = require("./serviceEmail");
 
 const SALT_ROUNDS = 10;
 
@@ -93,6 +94,7 @@ function serializeUser(user) {
     email: user.email,
     name: user.name,
     role: user.role,
+    avatarUrl: user.avatarUrl || null,
   };
 }
 
@@ -239,11 +241,95 @@ async function logout({ userId, token, exp, refreshToken }) {
   return { message: "Logged out successfully" };
 }
 
+const RESET_TOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
+
+async function requestPasswordReset({ email }) {
+  const normalizedEmail = normalizeEmail(email);
+  const user = await User.findOne({ email: normalizedEmail });
+
+  // Always return the same generic message to prevent email enumeration
+  const genericResponse = {
+    message: "If an account exists for that email, a password reset token has been generated.",
+  };
+
+  if (!user) {
+    return genericResponse;
+  }
+
+  const rawResetToken = crypto.randomBytes(32).toString("hex");
+  const tokenHash = hashToken(rawResetToken);
+  const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
+
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        resetPasswordTokenHash: tokenHash,
+        resetPasswordExpiresAt: expiresAt,
+      },
+    }
+  );
+
+  // Send real email if SMTP_* is configured; in non-production also return devResetToken for easy testing
+  let emailSent = false;
+  try {
+    const mailRes = await sendPasswordResetEmail({
+      to: user.email,
+      name: user.name,
+      resetToken: rawResetToken,
+    });
+    emailSent = Boolean(mailRes?.sent);
+  } catch (err) {
+    Logger.error(`Failed to send password reset email to ${user.email}: ${err.message}`);
+  }
+
+  Logger.info(`Password reset requested for userId=${user._id} (expires in 15m, emailSent=${emailSent})`);
+  if (process.env.NODE_ENV !== "production" && !emailSent) {
+    const devUrl = `${(process.env.FRONTEND_URL || process.env.CORS_ORIGIN || "http://localhost:5173").trim().replace(/\/$/, "")}/?resetToken=${rawResetToken}`;
+    Logger.info(`[DEV ONLY] Password reset link: ${devUrl}`);
+  }
+
+  return genericResponse;
+}
+
+async function resetPassword({ token, newPassword }) {
+  const tokenHash = hashToken(token);
+
+  const user = await User.findOne({
+    resetPasswordTokenHash: tokenHash,
+    resetPasswordExpiresAt: { $gt: new Date() },
+  });
+
+  if (!user) {
+    throw AppError.badRequest("Invalid or expired password reset token");
+  }
+
+  const passwordHash = await bcrypt.hash(newPassword, SALT_ROUNDS);
+
+  // Update password, consume reset token, and revoke any existing refresh session
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        passwordHash,
+        resetPasswordTokenHash: null,
+        resetPasswordExpiresAt: null,
+        refreshTokenHash: null,
+      },
+    }
+  );
+
+  Logger.info(`Password reset completed for userId=${user._id}`);
+  return { message: "Password has been reset successfully. Please log in again." };
+}
+
 module.exports = {
   signup,
   login,
   refreshSession,
   logout,
+  requestPasswordReset,
+  resetPassword,
   revokeToken,
   isTokenRevoked,
   normalizeEmail,

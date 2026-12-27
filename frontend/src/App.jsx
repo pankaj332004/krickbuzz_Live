@@ -1,9 +1,10 @@
-// Root React application shell: sticky header, live WS indicator, MatchCentre, AuthModal
+// Root React application shell: sticky header, match switcher, sound & wicket alerts, MatchCentre, AuthModal
 import { useCallback, useEffect, useState } from "react";
-import { matchApi } from "./api/client";
+import { matchApi, resolveMediaUrl } from "./api/client";
 import { useAuth } from "./context/contextAuth";
 import MatchCentre from "./pages/MatchCentre";
 import AuthModal from "./pages/AuthModal";
+import ProfilePage from "./pages/ProfilePage";
 
 const STATUS_LABELS = {
   live: "LIVE",
@@ -14,26 +15,55 @@ const STATUS_LABELS = {
 
 export default function App() {
   const { status, user, isAuthenticated, logout, submitting } = useAuth();
-  const [authOpen, setAuthOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(() =>
+    new URLSearchParams(window.location.search).has("resetToken")
+  );
+  const [urlResetToken, setUrlResetToken] = useState(
+    () => new URLSearchParams(window.location.search).get("resetToken") || ""
+  );
+  const [currentPath, setCurrentPath] = useState(() => window.location.pathname || "/");
   const [matches, setMatches] = useState([]);
   const [selectedMatchId, setSelectedMatchId] = useState("demo");
   const [socketMeta, setSocketMeta] = useState({ connectionState: "connecting", lastSeq: 0 });
+  const [soundEnabled, setSoundEnabled] = useState(false);
   const [wicketAlerts, setWicketAlerts] = useState(
-    () => typeof Notification !== "undefined" && Notification.permission === "granted"
+    () =>
+      typeof Notification !== "undefined" &&
+      Notification.permission === "granted" &&
+      localStorage.getItem("krikbuzz_wicket_alerts") === "on"
   );
 
-  useEffect(() => {
+  const loadMatches = useCallback(() => {
     matchApi
       .list()
       .then((data) => {
         const list = data.matches || [];
         setMatches(list);
-        if (list.length > 0 && !list.some((m) => m.id === "demo")) {
+        if (list.length > 0 && !list.some((m) => m.id === selectedMatchId)) {
           setSelectedMatchId(list[0].id);
         }
       })
       .catch(() => {});
+  }, [selectedMatchId]);
+
+  useEffect(() => {
+    loadMatches();
+  }, [loadMatches]);
+
+  useEffect(() => {
+    const onPopState = () => setCurrentPath(window.location.pathname || "/");
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  const navigate = useCallback((nextPath) => {
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, "", nextPath);
+    }
+    setCurrentPath(nextPath);
+  }, []);
+
+  const isProfilePage = currentPath === "/profile";
 
   const handleSocketStatusChange = useCallback((meta) => {
     setSocketMeta(meta);
@@ -42,6 +72,7 @@ export default function App() {
   async function toggleWicketAlerts() {
     if (typeof Notification === "undefined") return;
     if (wicketAlerts) {
+      localStorage.setItem("krikbuzz_wicket_alerts", "off");
       setWicketAlerts(false);
       return;
     }
@@ -49,13 +80,27 @@ export default function App() {
       Notification.permission === "granted"
         ? "granted"
         : await Notification.requestPermission();
-    setWicketAlerts(perm === "granted");
+    const enabled = perm === "granted";
+    localStorage.setItem("krikbuzz_wicket_alerts", enabled ? "on" : "off");
+    setWicketAlerts(enabled);
+  }
+
+  function handleMatchCreated(newMatch) {
+    loadMatches();
+    if (newMatch?.id) {
+      setSelectedMatchId(newMatch.id);
+    }
   }
 
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div className="brand-group">
+        <button
+          type="button"
+          className="brand-group brand-btn"
+          onClick={() => navigate("/")}
+          aria-label="Go to live match centre"
+        >
           <div className="brand-logo" aria-hidden="true">
             KL
           </div>
@@ -71,9 +116,19 @@ export default function App() {
               )}
             </div>
           </div>
-        </div>
+        </button>
 
         <div className="header-right">
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={() => setSoundEnabled((prev) => !prev)}
+            aria-pressed={soundEnabled}
+            title="Sound effects on boundaries and wickets"
+          >
+            {soundEnabled ? "Sound: On" : "Sound: Off"}
+          </button>
+
           {typeof Notification !== "undefined" && (
             <button
               type="button"
@@ -85,24 +140,25 @@ export default function App() {
               {wicketAlerts ? "Alerts: On" : "Alerts: Off"}
             </button>
           )}
-          {matches.length > 1 && (
-            <label className="sr-only" htmlFor="match-select">
-              Select match
-            </label>
-          )}
-          {matches.length > 1 && (
-            <select
-              id="match-select"
-              className="match-select"
-              value={selectedMatchId}
-              onChange={(e) => setSelectedMatchId(e.target.value)}
-            >
-              {matches.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.teamA} vs {m.teamB}
-                </option>
-              ))}
-            </select>
+
+          {matches.length > 0 && (
+            <>
+              <label className="sr-only" htmlFor="match-select">
+                Select match
+              </label>
+              <select
+                id="match-select"
+                className="match-select"
+                value={selectedMatchId}
+                onChange={(e) => setSelectedMatchId(e.target.value)}
+              >
+                {matches.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.teamA} vs {m.teamB} ({m.id})
+                  </option>
+                ))}
+              </select>
+            </>
           )}
 
           {status === "loading" ? (
@@ -111,9 +167,22 @@ export default function App() {
             </span>
           ) : isAuthenticated ? (
             <div className="user-bar">
-              <span className="user-pill">
-                {user.name} <span className="role-tag">{user.role}</span>
-              </span>
+              <button
+                type="button"
+                className="secondary-btn profile-trigger"
+                onClick={() => navigate("/profile")}
+                aria-label="Open profile page"
+              >
+                {user.avatarUrl && (
+                  <img
+                    src={resolveMediaUrl(user.avatarUrl)}
+                    alt=""
+                    className="header-avatar-mini"
+                  />
+                )}
+                <span className="profile-name-short">{user.name}</span>
+                <span className="role-tag">{user.role}</span>
+              </button>
               <button
                 type="button"
                 className="secondary-btn"
@@ -132,15 +201,34 @@ export default function App() {
       </header>
 
       <main className="app-main">
-        <MatchCentre
-          matchId={selectedMatchId}
-          wicketAlertsEnabled={wicketAlerts}
-          onRequireAuth={() => setAuthOpen(true)}
-          onSocketStatusChange={handleSocketStatusChange}
-        />
+        {isProfilePage ? (
+          <ProfilePage
+            onBack={() => navigate("/")}
+            onRequireAuth={() => setAuthOpen(true)}
+          />
+        ) : (
+          <MatchCentre
+            matchId={selectedMatchId}
+            wicketAlertsEnabled={wicketAlerts}
+            soundEnabled={soundEnabled}
+            onMatchCreated={handleMatchCreated}
+            onRequireAuth={() => setAuthOpen(true)}
+            onSocketStatusChange={handleSocketStatusChange}
+          />
+        )}
       </main>
 
-      <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} />
+      <AuthModal
+        isOpen={authOpen}
+        initialResetToken={urlResetToken}
+        onClose={() => {
+          setAuthOpen(false);
+          if (urlResetToken) {
+            setUrlResetToken("");
+            window.history.replaceState({}, "", window.location.pathname);
+          }
+        }}
+      />
     </div>
   );
 }

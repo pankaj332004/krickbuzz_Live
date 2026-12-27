@@ -1,5 +1,6 @@
 // Express app setup: security headers, CORS, CSRF guard, versioned API routes (/api/v1 + /api), errorHandler
 const express = require("express");
+const path = require("path");
 const cors = require("cors");
 
 const v1Routes = require("./routes/routeV1");
@@ -19,6 +20,17 @@ app.use(
   })
 );
 app.use(express.json({ limit: "1mb" }));
+
+// Serve uploaded profile avatars statically (cross-origin allowed for frontend <img> tags)
+app.use(
+  "/uploads",
+  (req, res, next) => {
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    next();
+  },
+  express.static(path.resolve(__dirname, "../uploads"))
+);
+
 app.use("/api", verifyCsrfForCookies);
 
 // Interactive Swagger UI (/api/docs) and OpenAPI JSON (/api/docs.json)

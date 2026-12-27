@@ -7,8 +7,15 @@ const {
   loginRateLimiter,
   signupRateLimiter,
   refreshRateLimiter,
+  forgotPasswordRateLimiter,
 } = require("../middleware/middlewareRateLimit");
-const { signupSchema, loginSchema, refreshSchema } = require("../validators/validatorSchemas");
+const {
+  signupSchema,
+  loginSchema,
+  refreshSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
+} = require("../validators/validatorSchemas");
 
 const router = express.Router();
 
@@ -29,6 +36,17 @@ router.post(
   refreshRateLimiter,
   validate({ body: refreshSchema }),
   authController.refresh
+);
+router.post(
+  "/forgot-password",
+  forgotPasswordRateLimiter,
+  validate({ body: forgotPasswordSchema }),
+  authController.forgotPassword
+);
+router.post(
+  "/reset-password",
+  validate({ body: resetPasswordSchema }),
+  authController.resetPassword
 );
 // Logout accepts either a valid access token OR a refresh token (body/cookie)
 router.post("/logout", authController.logout);
