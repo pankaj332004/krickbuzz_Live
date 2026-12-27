@@ -1,6 +1,19 @@
 # Krikbuzz Live
 
-A real-time, mobile-first cricket match centre with AI commentary, grounded Q&A, over predictions, a live leaderboard, moderated fan chat, and gap-free WebSocket replay — built on the **MERN stack (pure JavaScript)**.
+A real-time, mobile-first **cricket match centre** built with the **MERN stack (pure JavaScript)**, **native WebSockets**, and **grounded AI**.  
+Watch an always-live simulated cricket match (`demo`), get sub-second ball-by-ball updates with gap-free reconnect replay, predict over outcomes, chat with fans under AI moderation, and ask the AI match analyst questions backed strictly by stored match data.
+
+### Key Highlights
+- **Sub-Second Live Feed & Replay:** Native WebSocket hub (`/ws`) with monotonic `seq` ordering and zero-gap reconnect replay (`?since=<seq>`).
+- **Non-Blocking AI Commentary & Innings Highlights:** Async AI commentary per delivery plus 3-highlight innings summaries that never slow down live scores.
+- **Grounded "Ask the Match" AI:** 4-stage anti-hallucination pipeline that answers match questions from MongoDB aggregations only and refuses unsupported questions.
+- **Over Predictions & Live Leaderboard:** Pick `0-5`, `6-10`, or `11+` runs before each over; automatic lock and scoring (`10` exact, `3` adjacent) with live rankings.
+- **Moderated Fan Chat:** Realtime chat with a strict `5 messages / 10s` rate limit (`429`) and AI abuse filter (`422`).
+- **Production Auth & Profiles:** `HttpOnly` JWT + refresh-token rotation, CSRF protection, Google OAuth 2.0, SMTP password reset, and Cloudinary/Multer avatar uploads.
+- **Extras:** Live Win-Probability bar, Manhattan chart, full Batting/Bowling/FoW scorecard, PWA offline scorecard, wicket browser alerts, Voice Ask AI, and optional Redis Pub/Sub 2-instance scaling.
+
+> Jump to **[Quick Start & Testing](#7-quick-start--testing)** or **[Live Deployment](#8-live-deployment)** at the bottom to try it out.
+
 ---
 
 ## 1. Problem Statement
@@ -293,6 +306,14 @@ krickbuzz_live/
             └── AdminControls.jsx      # Admin-only simulation & Create Match controls
 ```
 
+### Screenshots
+
+#### Desktop Match Centre
+![Krikbuzz Live Desktop Match Centre](docs/screenshots/desktop-match-centre.png)
+
+#### Mobile-First View
+<img src="docs/screenshots/mobile-match-centre.png" alt="Krikbuzz Live Mobile Match Centre" width="360" />
+
 ---
 
 ## 6. API Contract & WebSocket Protocol
@@ -301,30 +322,34 @@ All REST routes are mounted at **both** `/api/v1/...` (versioned) and `/api/...`
 
 | Method & Path | Auth | Purpose |
 | :--- | :--- | :--- |
-| `GET /health` | Public | Returns `{ success: true, status: "ok" }` (`503` if DB down) |
-| `GET /api/docs` | Public | Interactive Swagger UI (spec at `GET /api/docs.json`) |
-| `POST /auth/signup` | Public (`rate limited`) | Register `fan`, set cookies, return `{ token, refreshToken, user }` |
-| `POST /auth/login` | Public (`rate limited`) | Login, rotate refresh hash, set cookies, return `{ token, refreshToken, user }` |
-| `POST /auth/refresh` | Refresh token (body/cookie) | Rotate access + refresh tokens with reuse detection |
-| `POST /auth/logout` | Access or refresh token | Revoke access token, set `refreshTokenHash = null`, clear cookies |
-| `POST /auth/forgot-password` | Public (`rate limited`) | Send password reset email link (15m SHA-256 token) |
-| `POST /auth/reset-password` | Public | Confirm new password using email reset token |
-| `GET /auth/google` & `/google/callback` | Public | Google OAuth 2.0 sign-in with CSRF `state` cookie |
-| `GET /auth/me` | Bearer / cookie | Current authenticated user profile |
-| `GET /profile` & `PATCH /profile` | Bearer / cookie | Fetch profile or update display name |
-| `PATCH /profile/password` | Bearer / cookie | Direct password change (`currentPassword`, `newPassword`) |
-| `POST /profile/avatar` | Bearer / cookie | Upload profile photo via Multer + Cloudinary/local disk |
-| `GET /matches` & `POST /matches` | Public / **`admin`** | List matches or create a new live match |
-| `GET /matches/:id` | Public | Match details, scoreboard, win probability, recent balls, summaries |
-| `GET /matches/:id/scorecard` | Public | Batting, bowling, Fall of Wickets & Manhattan over chart |
-| `GET /matches/:id/balls?since=<seq>&limit=<n>` | Public | Forward cursor-paginated ball replay |
-| `POST /matches/:id/simulate` | **`admin` only** | Simulate 1–24 balls or custom delivery |
-| `POST /matches/:id/predictions` | Bearer / cookie | Predict next over (`0-5`, `6-10`, `11+`); `409` duplicate/locked |
-| `GET /matches/:id/predictions/me` | Bearer / cookie | Current user's picks and earned points |
-| `GET /matches/:id/leaderboard?page=<p>&limit=<n>` | Public | Page-paginated ranked leaderboard |
-| `GET /matches/:id/chat?before=<id>&limit=<n>` | Public | Backward cursor-paginated chat history |
-| `POST /matches/:id/chat` | Bearer / cookie | Rate-limited (`429`) + AI-moderated (`422`) realtime chat |
-| `POST /matches/:id/ask` | Public / Optional Auth | Grounded Q&A with refusal gate & numeric verifier |
+| `GET /api/v1/health` | Public | Returns `{ success: true, status: "ok" }` (`503` if DB down) |
+| `GET /api/docs` | Public | Interactive Swagger UI |
+| `GET /api/docs.json` | Public | Raw OpenAPI 3.0 JSON specification |
+| `POST /api/v1/auth/signup` | Public (`rate limited`) | Register `fan`, set cookies, return `{ token, refreshToken, user }` |
+| `POST /api/v1/auth/login` | Public (`rate limited`) | Login, rotate refresh hash, set cookies, return `{ token, refreshToken, user }` |
+| `POST /api/v1/auth/refresh` | Refresh token (body/cookie) | Rotate access + refresh tokens with reuse detection |
+| `POST /api/v1/auth/logout` | Access or refresh token | Revoke access token, set `refreshTokenHash = null`, clear cookies |
+| `POST /api/v1/auth/forgot-password` | Public (`rate limited`) | Send password reset email link (15m SHA-256 token) |
+| `POST /api/v1/auth/reset-password` | Public | Confirm new password using email reset token |
+| `GET /api/v1/auth/google` | Public | Initiate Google OAuth 2.0 sign-in with CSRF `state` cookie |
+| `GET /api/v1/auth/google/callback` | Public | Google OAuth 2.0 callback, sets auth cookies & redirects to frontend |
+| `GET /api/v1/auth/me` | Bearer / cookie | Current authenticated user profile |
+| `GET /api/v1/profile` | Bearer / cookie | Fetch authenticated user's full profile |
+| `PATCH /api/v1/profile` | Bearer / cookie | Update authenticated user's display name |
+| `PATCH /api/v1/profile/password` | Bearer / cookie | Direct password change (`currentPassword`, `newPassword`) |
+| `POST /api/v1/profile/avatar` | Bearer / cookie | Upload profile photo via Multer + Cloudinary/local disk |
+| `GET /api/v1/matches` | Public | List all matches |
+| `POST /api/v1/matches` | **`admin` only** | Create a new live match |
+| `GET /api/v1/matches/:id` | Public | Match details, scoreboard, win probability, recent balls, summaries |
+| `GET /api/v1/matches/:id/scorecard` | Public | Batting, bowling, Fall of Wickets & Manhattan over chart |
+| `GET /api/v1/matches/:id/balls?since=<seq>&limit=<n>` | Public | Forward cursor-paginated ball replay |
+| `POST /api/v1/matches/:id/simulate` | **`admin` only** | Simulate 1–24 balls or custom delivery |
+| `POST /api/v1/matches/:id/predictions` | Bearer / cookie | Predict next over (`0-5`, `6-10`, `11+`); `409` duplicate/locked |
+| `GET /api/v1/matches/:id/predictions/me` | Bearer / cookie | Current user's picks and earned points |
+| `GET /api/v1/matches/:id/leaderboard?page=<p>&limit=<n>` | Public | Page-paginated ranked leaderboard |
+| `GET /api/v1/matches/:id/chat?before=<id>&limit=<n>` | Public | Backward cursor-paginated chat history |
+| `POST /api/v1/matches/:id/chat` | Bearer / cookie | Rate-limited (`429`) + AI-moderated (`422`) realtime chat |
+| `POST /api/v1/matches/:id/ask` | Public / Optional Auth | Grounded Q&A with refusal gate & numeric verifier |
 | `WS /ws?matchId=<id>&since=<seq>` | Public | Events: `ball`, `commentary`, `prediction_locked`, `leaderboard`, `chat`, `innings_summary` |
 
 ---
