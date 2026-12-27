@@ -10,13 +10,17 @@ const { notFoundHandler, errorHandler } = require("./middleware/middlewareErrorH
 
 const app = express();
 
+const corsOrigin = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.trim().replace(/\/+$/, "")
+  : true;
+
 app.use(securityHeaders);
 app.use(
   cors({
-    origin: process.env.CORS_ORIGIN || true,
+    origin: corsOrigin,
     credentials: true,
     allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token"],
-    exposedHeaders: ["X-API-Version"],
+    exposedHeaders: ["X-API-Version", "X-CSRF-Token"],
   })
 );
 app.use(express.json({ limit: "1mb" }));

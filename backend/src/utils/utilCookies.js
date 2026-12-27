@@ -63,6 +63,7 @@ function setAuthCookies(res, { token, refreshToken }) {
     ...getCsrfCookieOptions(),
     maxAge: REFRESH_COOKIE_MAX_AGE_MS,
   });
+  res.setHeader("X-CSRF-Token", csrfToken);
 
   return csrfToken;
 }
@@ -74,6 +75,7 @@ function clearAuthCookies(res) {
   res.clearCookie("token", base);
   res.clearCookie("refreshToken", base);
   res.clearCookie("csrfToken", csrfBase);
+  res.setHeader("X-CSRF-Token", "");
 }
 
 module.exports = {

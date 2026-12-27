@@ -13,6 +13,7 @@ export function resolveMediaUrl(url) {
 
 let refreshPromise = null;
 let sessionExpiredHandler = null;
+let csrfTokenMemory = "";
 
 export function setSessionExpiredHandler(handler) {
   sessionExpiredHandler = typeof handler === "function" ? handler : null;
@@ -30,6 +31,17 @@ function readCookie(name) {
   return "";
 }
 
+function getCsrfToken() {
+  return csrfTokenMemory || readCookie("csrfToken");
+}
+
+function captureCsrfToken(res) {
+  const headerToken = res.headers.get("x-csrf-token");
+  if (headerToken !== null) {
+    csrfTokenMemory = headerToken;
+  }
+}
+
 function buildQuery(params = {}) {
   const qs = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -43,16 +55,22 @@ function buildQuery(params = {}) {
 
 async function refreshSessionOnce() {
   if (!refreshPromise) {
+    const headers = { "Content-Type": "application/json" };
+    const csrfToken = getCsrfToken();
+    if (csrfToken) {
+      headers["X-CSRF-Token"] = csrfToken;
+    }
+
     refreshPromise = fetch(`${API_PREFIX}/auth/refresh`, {
       method: "POST",
       credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        "X-CSRF-Token": readCookie("csrfToken"),
-      },
+      headers,
       body: JSON.stringify({}),
     })
-      .then((res) => res.ok)
+      .then((res) => {
+        captureCsrfToken(res);
+        return res.ok;
+      })
       .catch(() => false)
       .finally(() => {
         refreshPromise = null;
@@ -70,9 +88,9 @@ export async function apiRequest(path, { method = "GET", body, retryOn401 = true
     headers["Content-Type"] = "application/json";
   }
 
-  // Echo CSRF cookie in header on all state-changing browser requests
+  // Echo CSRF token in header on all state-changing browser requests
   if (MUTATING_METHODS.has(upperMethod)) {
-    const csrfToken = readCookie("csrfToken");
+    const csrfToken = getCsrfToken();
     if (csrfToken) {
       headers["X-CSRF-Token"] = csrfToken;
     }
@@ -84,6 +102,7 @@ export async function apiRequest(path, { method = "GET", body, retryOn401 = true
     headers,
     body: body === undefined ? undefined : isFormData ? body : JSON.stringify(body),
   });
+  captureCsrfToken(res);
 
   // Automatically rotate cookies once on 401 for non-auth endpoints
   const isAuthEndpoint = /^\/auth\/(login|signup|refresh|logout)$/.test(path);

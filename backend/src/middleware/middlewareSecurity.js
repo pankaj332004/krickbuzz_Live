@@ -11,6 +11,12 @@ function securityHeaders(req, res, next) {
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("X-XSS-Protection", "0"); // Modern CSP-first guidance
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+
+  // Expose CSRF cookie token via CORS-protected header so cross-origin SPAs (Vercel -> Render) can read it
+  const cookies = parseCookies(req);
+  if (cookies.csrfToken) {
+    res.setHeader("X-CSRF-Token", cookies.csrfToken);
+  }
   next();
 }
 
